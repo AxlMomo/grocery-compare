@@ -1,0 +1,2353 @@
+#!/usr/bin/env python3
+"""Grocery compare collector: downloads the official Israeli supermarket price and deal files,
+answers lookups, keeps the saved product lists and the working list, and adds up.
+
+It never ranks for the agent, never orders, never pays and never signs in to a user's account.
+The only sign-ins are the price portal's public user names in stores.json.
+
+Python 3.12 or newer, standard library only. Paths are relative to this script's folder:
+products.json and stores.json sit in the skill folder, one level above scripts/.
+Downloads, the parsed cache, the last status and the working lists go to a temporary folder
+(see --data); nothing depends on an earlier run.
+
+Every command prints JSON to standard output and one count line to standard error, except
+`basket` (a flat table by default, --json for JSON) and `list show` (JSON header, then one row
+per product). Every list carries its count. Prices are in shekels (NIS, the ₪ sign).
+"""
+import argparse
+import html
+import http.client
+import http.cookiejar
+import io
+import json
+import os
+import re
+import socket
+import ssl
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+import zlib
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+STORES_FILE = os.environ.get("GROCERY_COMPARE_STORES") or os.path.join(ROOT, "stores.json")
+PRODUCTS = os.environ.get("GROCERY_COMPARE_PRODUCTS") or os.path.join(ROOT, "products.json")
+
+UA = "grocery-compare/1.0 (reads the public price files)"
+MAX_DOWNLOAD = 80 * 1024 * 1024      # one downloaded file, compressed
+MAX_XML = 300 * 1024 * 1024          # one file after decompression
+MAX_PAGE = 16 * 1024 * 1024          # a listing page or file list
+BIG_DEAL = 1500                      # rule 3: a deal over this many products is a store note
+CHECK_SIZE_FACTOR = 3.0              # rule 31: price per item this far from the line's median
+COUNT_DROP = 0.9                     # PARTIAL below 90% of the expected product count
+
+try:
+    CFG = json.load(open(STORES_FILE, encoding="utf-8"))
+except (OSError, ValueError) as e:
+    print(json.dumps({"error": f"cannot read stores.json beside the skill: {e}"}))
+    print("count: 0 (error)", file=sys.stderr)
+    sys.exit(2)
+STORES = CFG["stores"]
+SID = {s["id"]: s for s in STORES}
+SHORT = {s["id"]: s["short"] for s in STORES}
+DEFAULT_IDS = [s["id"] for s in STORES if not s.get("optional")]
+FILE_RE = re.compile(r"(?i)^(pricefull|price|promofull|promo)(\d{13})-(\d+(?:-\d+){1,3})(?:\.(?:xml|gz|zip))?$")
+
+
+# ---------------------------------------------------------------- output helpers
+def die(msg, code=2, **extra):
+    print(json.dumps(dict(error=msg, **extra), ensure_ascii=False, indent=1))
+    print("count: 0 (error)", file=sys.stderr)
+    sys.exit(code)
+
+
+def out(obj, count_line, code=0):
+    print(json.dumps(obj, ensure_ascii=False, indent=1))
+    print(count_line, file=sys.stderr)
+    sys.exit(code)
+
+
+def num(s):
+    try:
+        return float(str(s).replace(",", "").strip())
+    except (TypeError, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------- time and folders
+def israel_now():
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("Asia/Jerusalem"))
+    except Exception:            # no time-zone data: Israel standard time
+        return datetime.now(timezone(timedelta(hours=2)))
+
+
+def today():
+    t = os.environ.get("GROCERY_COMPARE_TODAY")
+    return re.sub(r"\D", "", t) if t else israel_now().strftime("%Y%m%d")
+
+
+def work_root(args=None):
+    d = getattr(args, "data", None) or getattr(args, "out", None) or os.environ.get("GROCERY_COMPARE_WORK")
+    if not d:
+        uid = os.getuid() if hasattr(os, "getuid") else "user"
+        d = os.path.join(tempfile.gettempdir(), f"grocery-compare-{uid}")
+    d = os.path.abspath(d)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    if hasattr(os, "getuid") and os.stat(d).st_uid != os.getuid():
+        die(f"the data folder {d} belongs to another user; choose another with --data DIR", 2)
+    return d
+
+
+class Paths:
+    def __init__(self, args):
+        self.root = work_root(args)
+        self.files = os.path.join(self.root, "files")
+        self.cache = os.path.join(self.root, "cache")
+        self.work = os.path.join(self.root, "work")
+        self.status = os.path.join(self.root, "status.json")
+
+
+def ts_key(stamp):
+    """'20261215-004004' / '202612150521' / '20261215-020' -> 'YYYYMMDDHHMMSS'."""
+    d = re.sub(r"\D", "", stamp)
+    return (d + "000000")[:14]
+
+
+def iso(key):
+    return f"{key[:4]}-{key[4:6]}-{key[6:8]}T{key[8:10]}:{key[10:12]}:{key[12:14]}"
+
+
+def same_id(a, b):
+    try:
+        return int(a) == int(b)
+    except (TypeError, ValueError):
+        return str(a).strip() == str(b).strip()
+
+
+def parse_name(fname):
+    """Rule 11. Four parts after the chain id: sub-chain, branch, date, time. Two parts: branch, timestamp."""
+    fname = fname.strip().rsplit("/", 1)[-1]
+    m = FILE_RE.match(fname)
+    if not m:
+        return None
+    typ, chain, parts = m.group(1).lower(), m.group(2), m.group(3).split("-")
+    if len(parts) == 4:
+        sub, store, stamp = parts[0], parts[1], parts[2] + parts[3]
+    elif len(parts) == 3:        # SUB-STORE-DATETIME
+        sub, store, stamp = parts[0], parts[1], parts[2]
+    elif len(parts) == 2:        # STORE-DATETIME (Rami Levy)
+        sub, store, stamp = None, parts[0], parts[1]
+    else:
+        return None
+    if len(re.sub(r"\D", "", stamp)) < 8:
+        return None
+    return dict(type=typ, chain=chain, sub=sub, store=store, ts=ts_key(stamp), name=fname)
+
+
+def store_ids(vals, allow_optional=True, default=None):
+    """Store ids accept the id, the store number and the short name (SH, SO, TT, AM, RL, CF)."""
+    if not vals:
+        return list(default if default is not None else DEFAULT_IDS)
+    res = []
+    for v in vals:
+        hit = [s["id"] for s in STORES if v.lower() in (s["id"], s["short"].lower()) or same_id(s["store_id"], v)]
+        if not hit:
+            die(f"unknown store {v!r}; use one of {[s['id'] for s in STORES]}, the store number or {list(SHORT.values())}", 2)
+        res += [h for h in hit if h not in res]
+    return res
+
+
+# ---------------------------------------------------------------- network
+class Blocked(Exception):
+    def __init__(self, host, detail):
+        super().__init__(detail)
+        self.host, self.detail = host, detail
+
+
+class FetchError(Exception):
+    pass
+
+
+def mapped(url):
+    """Tests only: GROCERY_COMPARE_URL_MAP is a JSON object of URL prefixes to replace."""
+    m = os.environ.get("GROCERY_COMPARE_URL_MAP")
+    if m:
+        for a, b in json.loads(m).items():
+            if url.startswith(a):
+                return b + url[len(a):]
+    return url
+
+
+def host_of(url):
+    return urllib.parse.urlsplit(url).hostname or url
+
+
+def read_capped(r, cap):
+    chunks, n = [], 0
+    while True:
+        b = r.read(1 << 20)
+        if not b:
+            break
+        n += len(b)
+        if n > cap:
+            raise FetchError(f"download larger than {cap // (1024 * 1024)} MB: refused")
+        chunks.append(b)
+    return b"".join(chunks)
+
+
+def http_get(opener, url, data=None, cap=MAX_DOWNLOAD, timeout=90):
+    """One request. A proxy refusal raises Blocked(host); everything else from the store raises FetchError."""
+    host = host_of(url)
+    body = urllib.parse.urlencode(data).encode() if data is not None else None
+    req = urllib.request.Request(mapped(url), data=body, headers={"User-Agent": UA})
+    try:
+        with opener.open(req, timeout=timeout) as r:
+            return read_capped(r, cap), r.geturl()
+    except urllib.error.HTTPError as e:
+        raise FetchError(f"{host} answered HTTP {e.code} {e.reason}")
+    except urllib.error.URLError as e:
+        why = e.reason
+        text = str(why)
+        if "Tunnel connection failed" in text or "ProxyError" in text:
+            raise Blocked(host, f"ProxyError: {text}")
+        if isinstance(why, socket.gaierror):
+            raise FetchError(f"cannot resolve {host} ({text}); if your computer limits network access, allow {host}")
+        raise FetchError(f"cannot reach {host}: {text}")
+    except OSError as e:
+        text = str(e)
+        if "Tunnel connection failed" in text:
+            raise Blocked(host, f"ProxyError: {text}")
+        raise FetchError(f"cannot reach {host}: {type(e).__name__}: {text}")
+    except http.client.HTTPException as e:
+        raise FetchError(f"{host}: broken answer: {type(e).__name__}: {e}")
+
+
+def fetch(opener, url, data=None, cap=MAX_DOWNLOAD):
+    """A request with one retry; a blocked host is never retried."""
+    try:
+        return http_get(opener, url, data, cap)
+    except FetchError:
+        time.sleep(float(os.environ.get("GROCERY_COMPARE_RETRY_WAIT", "2")))
+        return http_get(opener, url, data, cap)
+
+
+def new_opener(cookies=False):
+    hs = [urllib.request.HTTPSHandler(context=ssl.create_default_context())]
+    if cookies:
+        hs.append(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    return urllib.request.build_opener(*hs)
+
+
+def unpack(raw):
+    """Rule 24: the format comes from the first bytes, never from the name. Sizes are capped."""
+    if raw[:2] == b"\x1f\x8b":
+        d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        data = d.decompress(raw, MAX_XML + 1)
+        if len(data) > MAX_XML:
+            raise FetchError("file larger than the size limit after decompression: refused")
+        return data
+    if raw[:2] == b"PK":
+        try:
+            z = zipfile.ZipFile(io.BytesIO(raw))
+        except zipfile.BadZipFile as e:
+            raise FetchError(f"broken ZIP archive: {e}")
+        members = [i for i in z.infolist() if not i.is_dir()]
+        if not members:
+            raise FetchError("empty ZIP archive")
+        if members[0].file_size > MAX_XML:
+            raise FetchError("ZIP member larger than the size limit: refused")
+        with z.open(members[0]) as f:      # read in memory; the member's name is never used as a path
+            data = f.read(MAX_XML + 1)
+        if len(data) > MAX_XML:
+            raise FetchError("ZIP member larger than the size limit: refused")
+        return data
+    return raw
+
+
+# ---------------------------------------------------------------- sources
+def chain_files(st, names):
+    """Keep the files of this store (chain id and branch, never the sub-chain: rule 11)."""
+    res = []
+    for n, extra in names:
+        p = parse_name(n)
+        if p and p["chain"] == st["chain_id"] and same_id(p["store"], st["store_id"]):
+            p.update(extra)
+            res.append(p)
+    return res
+
+
+def pick(files):
+    """Rule 1 and 11: newest full file by the timestamp in the name, then every change file newer than it."""
+    want = []
+    for full_t, chg_t in (("pricefull", "price"), ("promofull", "promo")):
+        fulls = sorted([f for f in files if f["type"] == full_t], key=lambda f: f["ts"])
+        if fulls:
+            want.append(fulls[-1])
+        floor = fulls[-1]["ts"] if fulls else ""
+        want += sorted([f for f in files if f["type"] == chg_t and f["ts"] > floor], key=lambda f: f["ts"])
+    return want
+
+
+class Downloader:
+    """Lists and downloads one store's files into files/<store>/ under local names built from the parsed name."""
+
+    def __init__(self, paths, st, log):
+        self.p, self.st, self.log = paths, st, log
+        self.dir = os.path.join(paths.files, st["id"])
+        os.makedirs(self.dir, exist_ok=True)
+        self.manifest_path = os.path.join(self.dir, "manifest.json")
+        try:
+            self.manifest = json.load(open(self.manifest_path, encoding="utf-8"))
+        except (OSError, ValueError):
+            self.manifest = {}
+
+    def local_name(self, f):
+        return f"{f['type']}-{f['ts']}.xml"
+
+    def have(self, f):
+        ln = self.local_name(f)
+        return ln in self.manifest and os.path.exists(os.path.join(self.dir, ln))
+
+    def save(self, f, raw):
+        data = unpack(raw)
+        ln = self.local_name(f)
+        tmp = os.path.join(self.dir, ln + ".tmp")
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, os.path.join(self.dir, ln))
+        self.manifest[ln] = dict(name=f["name"], type=f["type"], ts=f["ts"], chain=f["chain"], sub=f["sub"], store=f["store"],
+                                 downloaded=israel_now().isoformat(timespec="seconds"), bytes=len(raw))
+        json.dump(self.manifest, open(self.manifest_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+
+    def run(self):
+        kind = self.st["source"]
+        if kind == "shufersal":
+            return self.shufersal()
+        if kind == "portal":
+            return self.portal()
+        if kind == "carrefour":
+            return self.carrefour()
+        raise FetchError(f"unknown source type {kind!r} in stores.json")
+
+    # -- Shufersal: one listing page per file type; links expire after about 25 minutes (rule 2)
+    def shufersal_list(self, opener, cat):
+        url = self.st["list_url"].format(cat=cat, store=int(self.st["store_id"]))
+        page, _ = fetch(opener, url, cap=MAX_PAGE)
+        h = page.decode("utf-8", "replace")
+        rows = []
+        for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", h, re.S):
+            a = re.search(r'<a href="(https?://[^"]+)"', tr)
+            if not a:
+                continue
+            cells = [html.unescape(c).strip() for c in re.findall(r"<td[^>]*>([^<]*)</td>", tr)]
+            name = next((c for c in cells if parse_name(c)), None)
+            if not name:
+                continue
+            link = html.unescape(a.group(1))
+            if host_of(link) not in self.st["hosts"]:
+                self.log.append(f"link to an unexpected host skipped: {host_of(link)}")
+                continue
+            rows.append((name, dict(link=link, cat=cat)))
+        return chain_files(self.st, rows)
+
+    def shufersal(self):
+        opener = new_opener()
+        listed, problems = [], []
+        for typ, cat in (("pricefull", 2), ("promofull", 4), ("price", 1), ("promo", 3)):
+            try:
+                files = self.shufersal_list(opener, cat)
+            except FetchError as e:
+                problems.append((typ, f"listing failed: {e}"))
+                continue
+            listed += files
+            for f in [x for x in pick(files) if not self.have(x)]:
+                try:
+                    raw, _ = http_get(opener, f["link"])
+                except FetchError as e:     # an expired link: list again and download the new link once
+                    self.log.append(f"{f['name']}: {e}; listing again")
+                    try:
+                        again = {x["name"].lower(): x for x in self.shufersal_list(opener, cat)}
+                        g = again.get(f["name"].lower())
+                        if not g:
+                            raise FetchError("the file is no longer listed")
+                        raw, _ = http_get(opener, g["link"])
+                    except FetchError as e2:
+                        problems.append((typ, f"{f['name']}: {e2}"))
+                        continue
+                self.save(f, raw)
+        return listed, problems
+
+    # -- the shared portal (rule 23)
+    def portal(self):
+        base = self.st["portal"].rstrip("/")
+        opener = new_opener(cookies=True)
+
+        def token(page):
+            tag = re.search(r"<meta[^>]*csrftoken[^>]*>", page)
+            m = re.search(r'content="([^"]+)"', tag.group(0)) if tag else None
+            return m.group(1) if m else None
+
+        page, _ = fetch(opener, base + "/login", cap=MAX_PAGE)
+        t = token(page.decode("utf-8", "replace"))
+        if not t:
+            raise FetchError("not signed in: no csrftoken on the portal's sign-in page")
+        page, where = fetch(opener, base + "/login/user", dict(username=self.st["user"], password="", r="", csrftoken=t), cap=MAX_PAGE)
+        if "/login" in urllib.parse.urlsplit(where).path:
+            raise FetchError(f"not signed in: the portal stayed on {urllib.parse.urlsplit(where).path} for public user {self.st['user']}")
+        t2 = token(page.decode("utf-8", "replace")) or t
+        form = dict(sEcho=1, iColumns=5, sColumns=",,,,", iDisplayStart=0, iDisplayLength=100000, mDataProp_0="fname",
+                    mDataProp_1="typeLabel", mDataProp_2="size", mDataProp_3="ftime", mDataProp_4="", sSearch="",
+                    iSortingCols=0, cd="/", csrftoken=t2)
+        raw, where = fetch(opener, base + "/file/json/dir", form, cap=MAX_PAGE)
+        if "/login" in urllib.parse.urlsplit(where).path:
+            raise FetchError("not signed in: the file list sent us back to the sign-in page")
+        try:
+            rows = json.loads(raw)["aaData"]
+        except (ValueError, KeyError, TypeError):
+            raise FetchError("the portal's file list is not the expected JSON")
+        names = [((x.get("fname") or x.get("name") or ""), {}) for x in rows if isinstance(x, dict)]
+        listed = chain_files(self.st, names)
+        problems = []
+        for f in [x for x in pick(listed) if not self.have(x)]:
+            try:
+                raw, _ = fetch(opener, base + "/file/d/" + urllib.parse.quote(f["name"]))
+                self.save(f, raw)
+            except FetchError as e:
+                problems.append((f["type"], f"{f['name']}: {e}"))
+        return listed, problems
+
+    # -- Carrefour: one page with today's folder and a JSON list of names
+    def carrefour(self):
+        base = self.st["list_url"].rstrip("/")
+        opener = new_opener()
+        page, _ = fetch(opener, base + "/", cap=MAX_PAGE)
+        h = page.decode("utf-8", "replace")
+        m = re.search(r"const\s+path\s*=\s*'(\d{8})'", h)
+        if not m:
+            raise FetchError("Carrefour's page has no folder name (const path)")
+        folder = m.group(1)
+        names = [(n, {}) for n in re.findall(r'"name"\s*:\s*"([^"]+)"', h)]
+        listed = chain_files(self.st, names)
+        problems = []
+        for f in [x for x in pick(listed) if not self.have(x)]:
+            try:
+                raw, _ = fetch(opener, f"{base}/{folder}/{urllib.parse.quote(f['name'])}")
+                self.save(f, raw)
+            except FetchError as e:
+                problems.append((f["type"], f"{f['name']}: {e}"))
+        return listed, problems
+
+
+# ---------------------------------------------------------------- parsing
+def load_xml(path):
+    with open(path, "rb") as fh:
+        b = fh.read(MAX_XML + 1)
+    if len(b) > MAX_XML:
+        raise ValueError("file larger than the size limit")
+    if b[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        t = b.decode("utf-16")
+    else:
+        t = b.replace(b"\x00", b"").decode("utf-8-sig", errors="replace")
+    low = t[:200000].lower()
+    if "<!doctype" in low or "<!entity" in low or "<!entity" in t.lower():
+        raise ValueError("refused: the file declares a DTD or entities")
+    t = re.sub(r"^\s*<\?xml[^>]*\?>", "", t.lstrip("﻿"))
+    return ET.fromstring(t)
+
+
+def kids(el):
+    """child elements as a dict keyed by lower-case tag (rule 5: any case)."""
+    return {c.tag.lower(): (c.text or "").strip() for c in el if len(c) == 0}
+
+
+def text_ci(el, *names):
+    names = {n.lower() for n in names}
+    for c in el.iter():
+        if c.tag.lower() in names:
+            return (c.text or "").strip()
+    return ""
+
+
+def product_row(st, x, src):
+    v = kids(x)
+    return dict(
+        store=st["id"], barcode=v.get("itemcode", ""), name=v.get("itemname") or v.get("itemnm") or "",
+        description=v.get("manufactureitemdescription") or v.get("manufactureritemdescription") or "",
+        manufacturer=v.get("manufacturename") or v.get("manufacturername") or "",
+        shelf_price=num(v.get("itemprice")), shelf_price_raw=v.get("itemprice", ""),
+        sold_by_weight=v.get("bisweighted", "") == "1",
+        quantity=v.get("quantity", ""), unit=v.get("unitqty", ""), units_in_package=v.get("qtyinpackage", ""),
+        file_unit_of_measure=v.get("unitofmeasure", ""), file_unit_price=v.get("unitofmeasureprice", ""),
+        price_update=v.get("priceupdatetime") or v.get("priceupdatedate") or "",
+        source_file=src["name"], source_time=iso(src["ts"]),
+    )
+
+
+def unit_calc(row):
+    """Rule 12: price per kilo, litre, unit or metre, with flags for what cannot be trusted."""
+    units = CFG["units"]
+    flags = []
+    u = units.get(row["unit"].strip())
+    q = num(row["quantity"])
+    p = row["shelf_price"]
+    if u is None:
+        flags.append("unit_unknown")
+    if not q:
+        flags.append("zero_quantity")
+    per, basis = None, (u or {}).get("basis")
+    if row["sold_by_weight"] and p is not None:
+        per, basis = p, "kg"          # a by-weight price is per kilo
+    elif u and q and p is not None:
+        per = round(p / (q * u["factor"]), 4)
+    m = re.match(r"\s*([\d.]*)\s*(.*?)\s*$", row["file_unit_of_measure"] or "")
+    fu = units.get(m.group(2).strip()) if m else None
+    fq = (num(m.group(1)) if m and m.group(1) else None) or 1.0
+    fp = num(row["file_unit_price"])
+    file_per = None
+    if fu and fp is not None and basis and fu["basis"] == basis:
+        file_per = round(fp / (fq * fu["factor"]), 4)
+        if per and abs(file_per - per) > max(0.02 * per, 0.011):
+            flags.append("file_unit_price_differs")
+    row["price_per"] = per
+    row["price_per_basis"] = {"kg": "per kilo", "l": "per litre", "unit": "per unit", "m": "per metre"}.get(basis, "")
+    row["file_unit_price_as_basis"] = file_per
+    row["unit_flags"] = flags
+    return row
+
+
+def club_parse(raw):
+    raw = (raw or "").strip()
+    if not raw:
+        return []
+    clubs = []
+    for part in re.split(r"[|&]", raw.replace("(", "").replace(")", "")):
+        part = part.strip()
+        m = re.match(r"^(\d+)\s*(?:-|=)\s*(.*)$", part)
+        if m:
+            clubs.append((m.group(1), m.group(2).strip()))
+        elif part:
+            clubs.append((part, ""))
+    return clubs
+
+
+CLUB_WORDS = ["מועדון", "תו זהב", "פלטינה", "פלטינום", "כרטיס", "אשראי"]
+
+
+def deal_row(st, p, src):
+    def g(*tags):
+        for t in tags:
+            e = p.find(t)
+            if e is not None:
+                return (e.text or "").strip()
+        return ""
+    ar = p.find("AdditionalRestrictions")
+    club_raw = g("ClubID") or "|".join((c.text or "").strip() for c in p.iter("ClubId"))
+    clubs = club_parse(club_raw)
+    coupon_field = g("AdditionalIsCoupon") or (text_ci(ar, "AdditionalIsCoupon") if ar is not None else "")
+    text, remarks = g("PromotionDescription"), g("Remarks")
+    reasons = (["field"] if coupon_field == "1" else []) + (["text"] if ("קופון" in text or "קופ." in text) else [])
+    club_text = [w for w in CLUB_WORDS if w in text + " " + remarks]
+    by_field = any(c[0] not in ("0", "") for c in clubs)
+    d = dict(
+        store=st["id"], id=g("PromotionID", "PromotionId"), text=text, remarks=remarks,
+        start_date=(g("PromotionStartDateTime") or g("PromotionStartDate"))[:10],
+        end_date=(g("PromotionEndDateTime") or g("PromotionEndDate"))[:10],
+        start_hour=g("PromotionStartHour"), end_hour=g("PromotionEndHour"), days=g("PromotionDays"),
+        club_raw=club_raw, club_ids=[c[0] for c in clubs], club_names=[c[1] for c in clubs],
+        club_deal=by_field or bool(club_text), club_by_text=bool(club_text) and not by_field, club_text=club_text,
+        coupon=bool(reasons), coupon_reason=reasons, coupon_field=coupon_field,
+        redemption_limit=g("RedemptionLimit"), allow_multiple_discounts=g("AllowMultipleDiscounts"),
+        is_gift_item=g("IsGiftItem"), min_items_offered=g("MinNoOfItemOffered", "MinNoOfItemOfered"),
+        update_time=g("PromotionUpdateTime", "PromotionUpdateDate"),
+        source_file=src["name"], source_time=iso(src["ts"]), groups=[],
+    )
+    if p.find("Groups") is not None:                  # rule 4: groups stay
+        for G in p.iter("Group"):
+            gr = dict(group_id=(G.findtext("GroupID") or "").strip(), min_spend=(G.findtext("MinPurchaseAmount") or "").strip(),
+                      discount_type=(G.findtext("DiscountType") or "").strip(), items=[])
+            for i in G.iter("PromotionItem"):
+                h = lambda t: (i.findtext(t) or "").strip()
+                gr["items"].append(dict(barcode=h("ItemCode"), item_type=h("ItemType"), reward_type=h("RewardType"),
+                                        min_qty=h("MinQty"), max_qty=h("MaxQty"), discount_rate=h("DiscountRate"),
+                                        discounted_price=h("DiscountedPrice"), discounted_unit_price=h("DiscountedPricePerMida"),
+                                        weighted=h("bIsWeighted"), is_gift_item=h("IsGiftItem")))
+            d["groups"].append(gr)
+    else:   # Rami Levy: one flat group; the deal's reward fields are copied to every item row
+        top = dict(reward_type=g("RewardType"), min_qty=g("MinQty"), max_qty=g("MAXQTY", "MaxQty"),
+                   discount_rate=g("DiscountRate"), discounted_price=g("DiscountedPrice"),
+                   discounted_unit_price=g("DiscountedPricePerMida"))
+        gr = dict(group_id="", min_spend=g("MinPurchaseAmount"), discount_type=g("DiscountType"), items=[])
+        items_el = p.find("PromotionItems")
+        for i in (items_el.iter("Item") if items_el is not None else []):
+            h = lambda t: (i.findtext(t) or "").strip()
+            gr["items"].append(dict(barcode=h("ItemCode"), item_type=h("ItemType"), **top, weighted=h("bIsWeighted"),
+                                    is_gift_item=h("IsGiftItem")))
+        d["groups"].append(gr)
+    return d
+
+
+def build(st, dl_dir):
+    """Rule 1: the newest full file, then every newer change file in timestamp order, from the files on disk."""
+    try:
+        manifest = json.load(open(os.path.join(dl_dir, "manifest.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        manifest = {}
+    files = []
+    for ln, m in manifest.items():
+        if os.path.exists(os.path.join(dl_dir, ln)):
+            files.append(dict(m, path=os.path.join(dl_dir, ln)))
+    plan = pick(files)
+    info = dict(reasons=[], header=[], applied=[], changed_products=0, changed_deals=0)
+    prods, deals = {}, {}
+    changed = defaultdict(set)
+    for f in plan:
+        kind = "price" if f["type"].startswith("price") else "promo"
+        try:
+            root = load_xml(f["path"])
+        except (ValueError, ET.ParseError) as e:
+            info["reasons"].append(f"{kind} file unreadable: {f['name']}: {e}")
+            continue
+        h = dict(chain=text_ci(root, "ChainId"), sub=text_ci(root, "SubChainId"), store=text_ci(root, "StoreId"))
+        for k, want_cfg, want_name in (("chain", st["chain_id"], f["chain"]), ("sub", st["sub_chain"], f["sub"]), ("store", st["store_id"], f["store"])):
+            for label, want in (("stores.json", want_cfg), ("file name", want_name)):
+                if want is not None and h[k] and not same_id(h[k], want):
+                    info["header"].append(f"{f['name']}: header {k} {h[k]!r}, {label} {want!r}")
+        is_change = f["type"] in ("price", "promo")
+        if kind == "price":
+            for x in root.iter():
+                if x.tag.lower() == "item" and len(x):
+                    r = product_row(st, x, f)
+                    if not r["barcode"]:
+                        continue
+                    if is_change:
+                        changed["price"].add(r["barcode"])
+                    prods[r["barcode"]] = unit_calc(r)
+        else:
+            for p in root.iter("Promotion"):
+                d = deal_row(st, p, f)
+                if is_change:
+                    changed["promo"].add(d["id"])
+                deals[d["id"]] = d
+        info["applied"].append(dict(name=f["name"], type=f["type"], ts=f["ts"], time=iso(f["ts"]), change=is_change))
+    info["changed_products"] = len(changed["price"])
+    info["changed_deals"] = len(changed["promo"])
+    return prods, deals, info
+
+
+# ---------------------------------------------------------------- update and status
+def deal_counts(deals):
+    c = Counter(deals=0, coupon=0, club=0, multi_group=0, over_1500_products=0)
+    for d in deals.values():
+        c["deals"] += 1
+        c["coupon"] += d["coupon"]
+        c["club"] += d["club_deal"]
+        c["multi_group"] += len(d["groups"]) > 1
+        c["over_1500_products"] += sum(len(g["items"]) for g in d["groups"]) > BIG_DEAL
+    return dict(c)
+
+
+def unknowns(st, prods, deals):
+    """Rule 14: values not in stores.json pass through raw and are counted."""
+    rm = CFG["reward_meaning"].get(st["chain_key"], {})
+    dt = CFG["discount_type"].get(st["chain_key"], {})
+    clubs = CFG["clubs"].get(st["chain_key"], {})
+    u = defaultdict(Counter)
+    for r in prods.values():
+        if r["unit"].strip() not in CFG["units"]:
+            u["unit"][r["unit"]] += 1
+    for d in deals.values():
+        for cid in d["club_ids"]:
+            if cid not in clubs:
+                u["club"][cid] += 1
+        for g in d["groups"]:
+            if g["discount_type"] and g["discount_type"] not in dt:
+                u["discount_type"][g["discount_type"]] += 1
+            for i in g["items"]:
+                if i["reward_type"] not in rm:
+                    u["reward_type"][i["reward_type"]] += 1
+    return {k: dict(v.most_common(10)) for k, v in u.items()}, sum(sum(v.values()) for v in u.values())
+
+
+def read_status(paths):
+    try:
+        return json.load(open(paths.status, encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def all_hosts(ids):
+    hs = []
+    for sid in ids:
+        for h in SID[sid]["hosts"]:
+            if h not in hs:
+                hs.append(h)
+    return hs
+
+
+def update_store(paths, st, prev):
+    log = []
+    dl = Downloader(paths, st, log)
+    try:
+        listed, problems = dl.run()
+    except FetchError as e:
+        listed, problems = [], [("listing", str(e))]
+    reasons = []
+    t = today()
+    prods, deals, info = build(st, dl.dir)
+    full_price = [a for a in info["applied"] if a["type"] == "pricefull"]
+    if not full_price:
+        why = "; ".join(p for _, p in problems) or "no full price file listed for this store"
+        return dict(store=st["id"], name=st["name"], status="FAILED", reasons=[why], as_of="", product_count=0,
+                    expected_products=st.get("expected_products"), log=log)
+    for typ, p in problems:
+        if typ in ("price", "promo"):
+            reasons.append(f"change file failed: {p}")
+        elif typ == "promofull":
+            reasons.append(f"deal file failed: {p}")
+        elif typ == "pricefull":
+            reasons.append(f"newest full price file failed, an older one is used: {p}")
+        else:
+            reasons.append(p)
+    if not any(a["type"] == "promofull" for a in info["applied"]):
+        reasons.append("no full deal file applied")
+    reasons += info["reasons"]
+    # rule 2: a store that lists only its newest change file
+    if st.get("lists_newest_only") and not CFG.get("shufersal_cumulative_proven"):
+        seen = set(prev.get("applied_names", []))
+        for kind in ("price", "promo"):
+            full = [a for a in info["applied"] if a["type"] == kind + "full"]
+            chg = [a for a in info["applied"] if a["type"] == kind]
+            if full and chg and not ({a["name"] for a in chg[:-1]} & seen):
+                reasons.append(f"{kind}: change files may be missing (the store lists only its newest change file, "
+                               f"{chg[-1]['name']}; earlier ones of the day were never seen)")
+    if info["header"]:
+        reasons += ["header mismatch: " + h for h in info["header"]]
+    count = len(prods)
+    exp = st.get("expected_products")
+    if exp and count < COUNT_DROP * exp:
+        reasons.append(f"product count {count} is more than 10% below the expected {exp}")
+    for fld, key in (("name", "name"), ("description", "description"), ("price", "shelf_price_raw"), ("quantity", "quantity"), ("unit", "unit")):
+        if prods and all(not str(r[key]).strip() for r in prods.values()):
+            reasons.append(f"field empty for the whole store: {fld}")
+    unk, n_unk = unknowns(st, prods, deals)
+    full_day = full_price[-1]["ts"][:8]
+    status = "STALE" if full_day < t else ("PARTIAL" if reasons else "OK")
+    if full_day < t:
+        reasons.insert(0, f"newest full price file is from {full_day[:4]}-{full_day[4:6]}-{full_day[6:]}")
+    cache = dict(store=st["id"], products=prods, deals=deals, built=today())
+    os.makedirs(paths.cache, exist_ok=True)
+    tmp = os.path.join(paths.cache, st["id"] + ".json.tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(cache, fh, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, os.path.join(paths.cache, st["id"] + ".json"))
+    return dict(
+        store=st["id"], name=st["name"], short=st["short"], status=status, reasons=reasons,
+        as_of=max(a["time"] for a in info["applied"]),
+        full_files=[a["name"] for a in info["applied"] if not a["change"]],
+        change_files=[a["name"] for a in info["applied"] if a["change"]],
+        files_listed_for_store=len(listed), changed_products=info["changed_products"], changed_deals=info["changed_deals"],
+        product_count=count, expected_products=exp, deal_counts=deal_counts(deals),
+        unknown_value_count=n_unk, unknown_values=unk, delivery_fee=st.get("delivery_fee") or 0.0,
+        applied_names=[a["name"] for a in info["applied"]], log=log,
+    )
+
+
+def cmd_update(args, paths):
+    ids = store_ids(args.store)
+    prev = read_status(paths).get("stores", {})
+    res, blocked = {}, {}
+    for sid in ids:
+        st = SID[sid]
+        try:
+            res[sid] = update_store(paths, st, prev.get(sid, {}))
+        except Blocked as b:
+            blocked[b.host] = b.detail
+            res[sid] = dict(store=sid, name=st["name"], short=st["short"], status="BLOCKED", host=b.host,
+                            reasons=[f"host {b.host} is blocked by this computer's network allowlist ({b.detail}); not a store failure"],
+                            as_of="", product_count=0)
+    doc = dict(command="update", today=today(), data_folder=paths.root, count=len(res), stores=res)
+    if blocked:
+        hosts = all_hosts(ids)
+        doc["blocked"] = dict(hosts=sorted(blocked), allow=hosts,
+                              message=f"Blocked by this computer's network settings: {', '.join(sorted(blocked))}. "
+                                      f"Allow these hosts, then run update again: {', '.join(hosts)}.")
+    json.dump(doc, open(paths.status, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    code = 4 if blocked else (0 if all(v["status"] == "OK" for v in res.values()) else 1)
+    line = "count: " + str(len(res)) + " stores; " + ", ".join(f"{SHORT[k]} {v['status']} {v.get('product_count', 0)} products" for k, v in res.items())
+    if blocked:
+        print(json.dumps(doc, ensure_ascii=False, indent=1))
+        print(line, file=sys.stderr)
+        print(doc["blocked"]["message"], file=sys.stderr)
+        sys.exit(4)
+    out(doc, line, code)
+
+
+def cmd_status(args, paths):
+    st = read_status(paths)
+    if not st:
+        die("no update has run in this data folder yet; run: collect.py update", 1, data_folder=paths.root)
+    st["command"] = "status"
+    st["count"] = len(st.get("stores", {}))
+    out(st, f"count: {st['count']} stores; " + ", ".join(f"{SHORT.get(k, k)} {v['status']}" for k, v in st.get("stores", {}).items()))
+
+
+# ---------------------------------------------------------------- lookups
+QUOTES = str.maketrans({"״": '"', "'": '"', "׳": '"', "`": '"'})
+
+
+def norm(s):
+    return re.sub(r"\s+", " ", (s or "").translate(QUOTES).lower()).strip()
+
+
+def gtin_ok(code):
+    d = [int(c) for c in code.zfill(14)]
+    s = sum(x * (3 if i % 2 == 0 else 1) for i, x in enumerate(d[:13]))
+    return (10 - s % 10) % 10 == d[13]
+
+
+def shared_key(code):
+    """Rule 15: only real shared barcodes are joined across stores."""
+    if not code.isdigit() or len(code) not in (8, 11, 12, 13, 14):
+        return None
+    g = code.zfill(14)
+    if not gtin_ok(g):
+        return None
+    g13 = g[1:]
+    if g[0] == "0" and (g13[:2] in ("02", "04") or g13[0] == "2"):
+        return None
+    if g[0] == "0" and "7290000000000" <= g13 <= "7290000001999":
+        return None
+    return g
+
+
+class World:
+    """Today's data for the stores asked for, from the last update in the data folder."""
+
+    def __init__(self, paths, ids):
+        self.paths, self.ids = paths, ids
+        status = read_status(paths)
+        if not status:
+            die("no prices yet in this data folder: run `collect.py update` first", 1, data_folder=paths.root)
+        if status.get("today") != today():
+            die(f"the prices in this data folder are from an earlier day ({status.get('today')}): run `collect.py update`", 1)
+        self.status = status.get("stores", {})
+        self.c, self.refused, self.brief = {}, {}, {}
+        for sid in ids:
+            s = self.status.get(sid)
+            if not s:
+                self.refused[sid] = "not updated: run `collect.py update" + (f" --store {sid}`" if SID[sid].get("optional") else "`")
+                continue
+            if s["status"] in ("FAILED", "BLOCKED"):
+                self.refused[sid] = f"{s['status']}: " + "; ".join(s.get("reasons", []))
+                continue
+            try:
+                self.c[sid] = json.load(open(os.path.join(paths.cache, sid + ".json"), encoding="utf-8"))
+            except (OSError, ValueError):
+                self.refused[sid] = "no cached prices: run `collect.py update`"
+                continue
+            self.brief[sid] = dict(status=s["status"], as_of=s.get("as_of", ""), reasons=s.get("reasons", []))
+        self.shared = defaultdict(list)
+        for sid, c in self.c.items():
+            for r in c["products"].values():
+                k = shared_key(r["barcode"])
+                if k:
+                    self.shared[k].append(r)
+        self._dix = {}
+
+    def deal_index(self, sid):
+        if sid not in self._dix:
+            ix = defaultdict(list)
+            for did, d in self.c[sid]["deals"].items():
+                seen = set()
+                for g in d["groups"]:
+                    for i in g["items"]:
+                        k = i["barcode"].lstrip("0")
+                        if k not in seen:
+                            seen.add(k)
+                            ix[k].append(did)
+            self._dix[sid] = ix
+        return self._dix[sid]
+
+    def deals_for(self, sid, code):
+        return self.deal_index(sid).get(code.lstrip("0"), [])
+
+    def deal_for_product(self, sid, did, code):
+        """Rule 18: a deal with all its groups and their item counts, item rows only for this product."""
+        d = self.c[sid]["deals"][did]
+        rm = CFG["reward_meaning"].get(SID[sid]["chain_key"], {})
+        pr = self.c[sid]["products"].get(code)
+        groups = []
+        for g in d["groups"]:
+            rows = [dict(i, reward_meaning=rm.get(i["reward_type"], "unknown"), shelf_price=pr["shelf_price"] if pr else "",
+                         quantity_unit="kilos" if i.get("weighted") == "1" else "items")
+                    for i in g["items"] if i["barcode"].lstrip("0") == code.lstrip("0")]
+            groups.append(dict(group_id=g["group_id"], min_spend=g["min_spend"], discount_type=g["discount_type"],
+                               item_count=len(g["items"]), rows_for_this_product=rows))
+        keep = {k: v for k, v in d.items() if k != "groups"}
+        keep.update(groups=groups, group_count=len(groups), product_count=sum(len(g["items"]) for g in d["groups"]))
+        return keep
+
+    def with_same(self, r, deals=True):
+        r = dict(r)
+        k = shared_key(r["barcode"])
+        r["shared_barcode"] = bool(k)
+        r["same_barcode"] = [dict(store=o["store"], barcode=o["barcode"], name=o["name"], description=o["description"],
+                                  shelf_price=o["shelf_price"])
+                             for o in (self.shared.get(k, []) if k else []) if o["store"] != r["store"]]
+        r["same_barcode_count"] = len(r["same_barcode"])
+        if deals:
+            r["deals"] = [self.deal_for_product(r["store"], did, r["barcode"]) for did in self.deals_for(r["store"], r["barcode"])]
+            r["deal_count"] = len(r["deals"])
+        return r
+
+    def meta(self):
+        return dict(stores=self.brief, not_served=self.refused)
+
+
+def text_of(r):
+    return norm(r["name"]) + " | " + norm(r["description"])
+
+
+def match(t, words, all_=False, with_=(), not_=()):
+    hit = [x for x in words if x in t]
+    if not hit or (all_ and len(hit) < len(words)):
+        return []
+    if with_ and not any(x in t for x in with_):
+        return []
+    if any(x in t for x in not_):
+        return []
+    return hit
+
+
+# ---------------------------------------------------------------- saved product lists
+def load_products():
+    try:
+        return json.load(open(PRODUCTS, encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        die(f"cannot read the product lists ({os.path.basename(PRODUCTS)}): {e}", 1)
+
+
+def write_products(doc, entry_id):
+    s = json.dumps(doc, ensure_ascii=False, indent=1)
+    s = re.sub(r'\{\n\s+"code": (.*?)\n\s+\}', lambda m: "{\"code\": " + re.sub(r"\n\s+", " ", m.group(1)) + "}", s, flags=re.S)
+    s = re.sub(r'"(stores|other_matches|words|with|not|tags|unsure_tags)": \[\n(.*?)\n\s+\]',
+               lambda m: f'"{m.group(1)}": [' + re.sub(r"\n\s+", " ", m.group(2)).strip() + "]", s, flags=re.S)
+    try:
+        if os.environ.get("GROCERY_COMPARE_READONLY_PRODUCTS"):
+            raise PermissionError("product file marked read-only for this run")
+        tmp = PRODUCTS + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(s + "\n")
+        os.replace(tmp, PRODUCTS)
+    except OSError as e:
+        out(dict(command="products save", written=False, error=str(e), count=1,
+                 action="the product file cannot be written: keep this entry in memory and tell the user",
+                 entry={entry_id: doc["lists"][entry_id]}), "count: 0 written (file not writable); entry printed", 3)
+
+
+def list_matcher(L):
+    return dict(words=[norm(w) for w in L.get("words", [])], with_=[norm(w) for w in L.get("with", [])],
+                not_=[norm(w) for w in L.get("not", [])])
+
+
+# ---------------------------------------------------------------- working list
+def work_path(paths, name):
+    return os.path.join(paths.work, re.sub(r"[^\w.-]", "_", name)[:80] + ".json")
+
+
+def current_basket(paths, args):
+    if getattr(args, "basket", None):
+        return args.basket
+    try:
+        return open(os.path.join(paths.work, "CURRENT"), encoding="utf-8").read().strip()
+    except OSError:
+        die("no working list yet: run `basket NAME LINE=LIST ...` or `list start NAME LINE=TEXT ...`", 1)
+
+
+def load_work(paths, name):
+    p = work_path(paths, name)
+    if not os.path.exists(p):
+        die(f"no working list named {name!r} in {paths.work}", 1)
+    return json.load(open(p, encoding="utf-8"))
+
+
+def save_work(paths, w):
+    os.makedirs(paths.work, exist_ok=True)
+    tmp = work_path(paths, w["basket"]) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(w, fh, ensure_ascii=False, indent=1)
+    os.replace(tmp, work_path(paths, w["basket"]))
+    with open(os.path.join(paths.work, "CURRENT"), "w", encoding="utf-8") as fh:
+        fh.write(w["basket"])
+
+
+def new_line(text):
+    return dict(text=text, list=None, amount=None, searches=[], products={}, choices={})
+
+
+def new_work(name, lines, served, left_out):
+    return dict(basket=name, created=today(), stores=served, left_out=left_out,
+                lines={lid: new_line(t) for lid, t in lines.items()})
+
+
+def get_line(w, lid):
+    if lid not in w["lines"]:
+        die(f"no line {lid!r} in basket {w['basket']!r}; lines: {sorted(w['lines'])}", 2)
+    return w["lines"][lid]
+
+
+UNIT_EN = {"kg": "kg", "l": "l", "unit": "units", "m": "m"}
+
+
+def size_in_basis(r):
+    u = CFG["units"].get((r.get("unit") or "").strip())
+    q = num(r.get("quantity"))
+    if r.get("sold_by_weight") or not u or not q:
+        return None, None
+    return q * u["factor"], u["basis"]
+
+
+def size_of(r):
+    if r["sold_by_weight"]:
+        return "by weight"
+    v, b = size_in_basis(r)
+    if not v:
+        return "unknown"
+    if b == "kg" and v < 1:
+        return f"{v * 1000:g} g"
+    if b == "l" and v < 1:
+        return f"{v * 1000:g} ml"
+    return f"{v:g} {UNIT_EN.get(b, b)}"
+
+
+def add_product(L, r, by, deal_ids):
+    """record one store product under a line, joined by store and code (never by name)."""
+    key = f"{r['store']}:{r['barcode']}"
+    p = L["products"].get(key)
+    if p is None:
+        sz, basis = size_in_basis(r)
+        p = L["products"][key] = dict(store=r["store"], code=r["barcode"], name=r["name"], description=r["description"],
+                                      shelf_price=r["shelf_price"], size=size_of(r), size_value=sz, size_basis=basis,
+                                      items=count_of(r), price_per=r.get("price_per"), per=r.get("price_per_basis", ""),
+                                      sold_by_weight=r["sold_by_weight"], unit_flags=r.get("unit_flags", []),
+                                      found_by=[], outcome=None, reason="", show=False, by_rule=False, deals=deal_ids,
+                                      same_barcode=[f"{SHORT.get(o['store'], o['store'])}: {o['name']}" for o in r.get("same_barcode", [])])
+    if by and by not in p["found_by"]:
+        p["found_by"].append(by)
+    p["deals"] = deal_ids
+    return p
+
+
+def visible(L, p):
+    """the helper's rows stay hidden until a --by me search exists for the line."""
+    if p["found_by"] == ["helper"]:
+        return any(s["by"] == "me" for s in L["searches"])
+    return True
+
+
+def row_line(p):
+    d = f" | deals {','.join(p['deals'])}" if p["deals"] else ""
+    o = (p["outcome"] or "OPEN").upper()
+    extra = (f" ({p['reason']})" if p["reason"] else "") + (" SHOW" if p["show"] else "")
+    per = f" {p['price_per']:.2f}/{p['per'].replace('per ', '')}" if p.get("price_per") is not None else ""
+    return (f"{o}{extra} | {SHORT[p['store']]} {p['code']} {p['name']} | {p['size']} | "
+            f"{p['shelf_price']}{'/kg' if p['sold_by_weight'] else ''}{per}{d} | by {'+'.join(p['found_by'])}")
+
+
+def amount_cost(p, amount, basis_amount_items):
+    """cost of an unsure product to reach the chosen amount (rule 29: by cost, not per unit)."""
+    if p.get("shelf_price") is None:
+        return None
+    if p["sold_by_weight"]:
+        return round(p["shelf_price"] * amount["kg"], 2) if amount.get("kg") else None
+    if amount.get("basis") and p.get("size_basis") == amount["basis"] and p.get("size_value"):
+        return round(-(-amount["value"] // p["size_value"]) * p["shelf_price"], 2) if amount["value"] else None
+    if basis_amount_items and p.get("items"):
+        return round(-(-basis_amount_items // p["items"]) * p["shelf_price"], 2)
+    if amount.get("packs"):
+        return round(amount["packs"] * p["shelf_price"], 2)
+    return None
+
+
+def check_work(w):
+    """Rule 29: every test from the first call."""
+    fails = []
+    served = w["stores"]
+    for lid, L in w["lines"].items():
+        for key, p in L["products"].items():
+            if p["store"] not in served:
+                continue
+            if not p["outcome"]:
+                fails.append(f"{lid}: {SHORT[p['store']]} {p['code']} {p['name']} has no outcome (list mark)")
+            elif p["outcome"] in ("accept", "unsure") and p.get("deals") is None:
+                fails.append(f"{lid}: {SHORT[p['store']]} {p['code']} has no deals attached; search it again")
+        for sid in served:
+            ch = L["choices"].get(sid)
+            if not ch:
+                fails.append(f"{lid}: {SHORT[sid]} has no choice and no --missing (list choose)")
+                continue
+            if ch.get("missing"):
+                continue
+            chosen = L["products"].get(f"{sid}:{ch['code']}")
+            if not chosen:
+                fails.append(f"{lid}: {SHORT[sid]} choice {ch['code']} is not on the line")
+                continue
+            if chosen["outcome"] != "accept":
+                why = "unsure by the list's tags: never counted unless the user asked for it" if chosen.get("by_rule") else "unsure"
+                fails.append(f"{lid}: {SHORT[sid]} choice {ch['code']} is {chosen['outcome'] or 'open'} ({why}); "
+                             f"choose another, or `list mark {lid} accept {ch['code']}@{SHORT[sid]}` when it fits")
+            if ch.get("deal") and ch["deal"] not in chosen["deals"]:
+                fails.append(f"{lid}: {SHORT[sid]} deal {ch['deal']} is not attached to {ch['code']}")
+            # an unsure product cheaper than the choice, by the cost of the amount chosen, must be marked --show
+            amt = dict(packs=None, kg=None, basis=None, value=None)
+            items = None
+            if chosen["sold_by_weight"]:
+                amt["kg"] = ch["qty"]
+            else:
+                amt["packs"] = ch["qty"]
+                if chosen.get("size_value"):
+                    amt["basis"], amt["value"] = chosen["size_basis"], chosen["size_value"] * ch["qty"]
+                if chosen.get("items"):
+                    items = chosen["items"] * ch["qty"]
+            for key, p in L["products"].items():
+                if p["store"] != sid or p["outcome"] != "unsure" or p["show"] or key == f"{sid}:{ch['code']}":
+                    continue
+                c = amount_cost(p, amt, items)
+                if c is not None and c < ch["cost"] - 0.005:
+                    fails.append(f"{lid}: {SHORT[sid]} {p['code']} {p['name']} is unsure and costs {c:.2f} for the same amount, "
+                                 f"less than the choice ({ch['cost']:.2f}); settle it (list mark) or mark it --show")
+    return fails
+
+
+# ---------------------------------------------------------------- basket
+COUNT_RE = re.compile(r"(\d+)\s*(?:שקיקים|שקיקי|שקיות|שקיק|שק|ש(?=\s|$|\*|\)|-)|יחידות|יח|גלילים|גלילי|גליל|גל|מעטפות|מעט|פירמידות|ביצים|פחיות)")
+COUNT_WORDS = [(r"שישי(?:י|ה)", 6), (r"רביעי(?:י|ה)|רביעית", 4), (r"שלישי(?:י|ה)", 3), (r"(?<![א-ת])זוג(?![א-ת])", 2)]
+PAIR_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[*xX×]\s*(\d+(?:\.\d+)?)")
+
+
+def count_of(r):
+    """items in a pack (bags, rolls, cans, eggs), read from the name or description; None when not stated."""
+    for t in (r.get("name"), r.get("description")):
+        if t and ("טואלט" in t or "מגבות" in t):
+            ms = [int(x) for x in re.findall(r"(?<![\d.])(\d{1,2})(?![\d.%])", t)]
+            ms = [x for x in ms if 4 <= x <= 64]
+            if ms:
+                return max(ms)
+        m = COUNT_RE.search(t or "")
+        if m and 1 < int(m.group(1)) <= 500:
+            return int(m.group(1))
+        m = PAIR_RE.search(t or "")
+        if m:
+            a, b = float(m.group(1)), float(m.group(2))
+            small = min(a, b)
+            if small == int(small) and 1 < small <= 12 and max(a, b) >= 50:
+                return int(small)
+    for t in (r.get("name"), r.get("description")):
+        for word, n in COUNT_WORDS:
+            if t and re.search(word, t):
+                return n
+    return None
+
+
+REWARD_SHORT = {"this many for a total of this price": "N for total price", "percent off": "percent off",
+                "fixed unit price": "unit price"}
+
+
+def reward_short(meaning, raw):
+    if meaning == "unknown":
+        return f"unknown type {raw}"
+    if meaning.startswith("price for the minimum quantity"):
+        return "price for min qty (RL)"
+    if meaning.startswith("percent off: price 0"):
+        return "percent off (RL, price 0)"
+    return REWARD_SHORT.get(meaning, meaning[:40])
+
+
+def parse_clubs(vals):
+    """Rule 26: CHAIN:ID. The value after the colon is a club id, or words that the deal's text names."""
+    chains = {s["chain_key"] for s in STORES}
+    res = defaultdict(list)
+    for v in vals or []:
+        chain, sep, cid = v.partition(":")
+        if not sep or not cid.strip():
+            die(f"club {v!r}: give the chain with the club, such as shufersal:1 (chains: {sorted(chains)})", 2)
+        if chain.lower() not in chains:
+            die(f"club {v!r}: unknown chain {chain!r}; chains: {sorted(chains)}", 2)
+        res[chain.lower()].append(cid.strip())
+    return dict(res)
+
+
+class DealBook:
+    """classifies, merges and names each store's deals for one basket."""
+
+    def __init__(self, w_, clubs, coupons):
+        self.w_, self.clubs, self.coupons = w_, clubs, coupons
+        self.cls, self.ref, self.sig, self.used = {}, {}, {}, defaultdict(dict)
+        self.notes, self.unusable = defaultdict(dict), defaultdict(dict)
+
+    def kind(self, sid, did):
+        k = (sid, did)
+        if k not in self.cls:
+            d = self.w_.c[sid]["deals"][did]
+            n = sum(len(g["items"]) for g in d["groups"])
+            txt = norm(d["text"] + " " + d["remarks"])
+            mine = d["club_deal"] and any(c in d["club_ids"] or (not c.isdigit() and norm(c) in txt)
+                                          for c in self.clubs.get(SID[sid]["chain_key"], []))
+            if n > BIG_DEAL:
+                kind = "note"
+            elif d["club_deal"] and not mine:
+                kind = "club"
+            elif d["coupon"] and not self.coupons:
+                kind = "coupon"
+            else:
+                kind = "usable"
+            self.cls[k] = dict(kind=kind, items=n)
+        return self.cls[k]
+
+    def summary(self, sid, did):
+        d = self.w_.c[sid]["deals"][did]
+        rm = CFG["reward_meaning"].get(SID[sid]["chain_key"], {})
+        gs = []
+        for g in d["groups"]:
+            kinds = set()
+            prices = {x["discounted_price"] for x in g["items"]}
+            for i in g["items"]:
+                kinds.add((reward_short(rm.get(i["reward_type"], "unknown"), i["reward_type"]), i["min_qty"], i["max_qty"],
+                           i["discount_rate"], i["discounted_price"] if len(prices) == 1 else "per code", i["weighted"]))
+                if len(kinds) > 3:
+                    break
+            parts = []
+            for (mean, mn, mx, rate, pr, wt) in sorted(kinds):
+                parts.append(f"{mean} min {mn}" + (f" max {mx}" if mx and num(mx) else "")
+                             + (f" price {pr}" if pr and pr != "per code" and num(pr) else "")
+                             + (" price per code" if pr == "per code" else "") + (f" rate {rate}%" if rate and num(rate) else "")
+                             + (" (quantities in kilos)" if wt == "1" else ""))
+            gs.append(f"[{len(g['items'])} items" + (f", min spend {g['min_spend']}" if g["min_spend"] and num(g["min_spend"]) else "")
+                      + "] " + "; ".join(parts))
+        extra = []
+        if d["start_date"] and d["start_date"].replace("-", "") > today():
+            extra.append(f"starts {d['start_date']}")
+        if d["end_date"] and d["end_date"].replace("-", "") < today():
+            extra.append("ended")
+        for k in ("start_hour", "end_hour", "days", "redemption_limit"):
+            v = d.get(k) or ""
+            if v and v[:5] not in ("00:00", "23:59", "23:58") and v not in ("0", "1111111"):
+                extra.append(f"{k} {v}")
+        if d["club_deal"]:
+            ids = " ".join(f"{i} {n}".strip() for i, n in zip(d["club_ids"], d["club_names"]) if i not in ("0", ""))
+            extra.append("club: " + ", ".join(filter(None, [ids, f"text names {'/'.join(d['club_text'])}" if d["club_text"] else ""])))
+        if d["coupon"]:
+            extra.append("coupon")
+        if len(d["groups"]) > 1:
+            extra.append(f"{len(d['groups'])} groups (condition and reward): not computed, read it")
+        return f'"{d["text"]}" ends {d["end_date"]} | ' + " / ".join(gs) + (" | " + "; ".join(extra) if extra else "")
+
+    def name(self, sid, did):
+        """short reference for a usable deal; identical deals share one."""
+        if (sid, did) in self.ref:
+            return self.ref[(sid, did)]
+        s = self.summary(sid, did)
+        key = (sid, s)
+        if key in self.sig:
+            r = self.sig[key]
+            self.used[sid][r]["ids"].append(did)
+        else:
+            r = f"{SHORT[sid]}{len(self.used[sid]) + 1}"
+            self.sig[key] = r
+            self.used[sid][r] = dict(ids=[did], text=s)
+        self.ref[(sid, did)] = r
+        return r
+
+    def file(self, sid, did, code):
+        c = self.kind(sid, did)
+        if c["kind"] == "usable":
+            return self.name(sid, did)
+        book = self.notes if c["kind"] == "note" else self.unusable
+        e = book[sid].setdefault(did, dict(kind=c["kind"], items=c["items"], text=self.w_.c[sid]["deals"][did]["text"], codes=set()))
+        e["codes"].add(code)
+        return None
+
+
+def deal_active(d):
+    t = today()
+    s, e = d["start_date"].replace("-", ""), d["end_date"].replace("-", "")
+    return not (s and s > t) and not (e and e < t)
+
+
+def deal_terms(book, sid, r, did):
+    """(meaning, min, max, price, rate) of a usable single-group deal for this product, or None."""
+    if book.kind(sid, did)["kind"] != "usable":
+        return None
+    d = book.w_.c[sid]["deals"][did]
+    if len(d["groups"]) != 1 or not deal_active(d):
+        return None
+    rows = [i for i in d["groups"][0]["items"] if i["barcode"].lstrip("0") == r["barcode"].lstrip("0")]
+    if not rows:
+        return None
+    i = rows[0]
+    rm = CFG["reward_meaning"].get(SID[sid]["chain_key"], {})
+    mean = reward_short(rm.get(i["reward_type"], "unknown"), i["reward_type"])
+    if mean.startswith("unknown"):
+        return None                       # unclear meaning: the agent reads it
+    return mean, num(i["min_qty"]) or 1, num(i["max_qty"]) or 0, num(i["discounted_price"]) or 0, num(i["discount_rate"]) or 0, i["weighted"] == "1"
+
+
+def weight_deals(book, sid, r, kg):
+    """per-kilo deals on a by-weight product, counted only when the amount reaches their minimum (rule 19)."""
+    res = []
+    shelf = r["shelf_price"]
+    for did in book.w_.deals_for(sid, r["barcode"]):
+        t = deal_terms(book, sid, r, did)
+        if not t:
+            continue
+        mean, M, X, P, R, _ = t
+        if kg + 1e-9 < M:
+            continue
+        if mean in ("N for total price", "price for min qty (RL)") and P > 0:
+            per = P / M if M > 1 else P
+        elif mean == "unit price" and P > 0:
+            per = P
+        elif mean.startswith("percent off") and R > 0:
+            per = shelf * (1 - R / 100)
+        else:
+            continue
+        if per < shelf:
+            res.append((round(per * kg, 2), f"{kg:g} kg × {per:.2f} (deal, min {M:g} kg)", book.name(sid, did)))
+    return res
+
+
+def deal_sets(book, sid, r):
+    """usable single-group deals on a packed product as buyable sets: (packs per set, set price, label, most sets)."""
+    res = []
+    shelf = r["shelf_price"]
+    for did in book.w_.deals_for(sid, r["barcode"]):
+        t = deal_terms(book, sid, r, did)
+        if not t or t[5]:
+            continue
+        mean, M, X, P, R, _ = t
+        M = max(int(round(M)), 1)
+        ref = book.name(sid, did)
+        if mean in ("N for total price", "price for min qty (RL)") and P > 0:
+            if (M == 1 and P >= shelf) or (M > 1 and P >= M * shelf):
+                continue
+            setp = P
+            lab = f"({M} for {P:.2f}) [{ref}]" if M > 1 else f"{P:.2f} [{ref}, shelf {shelf:.2f}]"
+        elif mean == "unit price" and 0 < P < shelf:
+            setp, lab = P * M, (f"({M} × {P:.2f}) [{ref}]" if M > 1 else f"{P:.2f} [{ref}, shelf {shelf:.2f}]")
+        elif mean.startswith("percent off") and R > 0:
+            setp, lab = round(shelf * (1 - R / 100) * M, 2), f"({M} × {shelf:.2f} − {R:g}%) [{ref}]"
+        else:
+            continue
+        res.append((M, round(setp, 2), lab, int(X // M) if X else None))
+    return res
+
+
+def cheapest_mix(opts, T):
+    """opts: (step size, cost, label, code, name, most uses or None). Least cost to reach at least T steps; ties: fewer steps."""
+    if not opts or T <= 0:
+        return None
+    copies = []
+    for o in opts:
+        q, lim = o[0], o[5]
+        need = -(-T // q)
+        copies += [o] * (min(need, lim) if lim else need)
+    if not copies:
+        return None
+    cap = T + max(o[0] for o in opts)
+    INF = float("inf")
+    best = [(INF, ())] * (cap + 1)
+    best[0] = (0.0, ())
+    for idx, o in enumerate(copies):
+        q = o[0]
+        for c in range(cap, q - 1, -1):
+            pc = best[c - q]
+            if pc[0] + o[1] < best[c][0] - 1e-9:
+                best[c] = (pc[0] + o[1], pc[1] + (idx,))
+    cands = [(round(best[c][0], 2), c, best[c][1]) for c in range(T, cap + 1) if best[c][0] < INF]
+    if not cands:
+        return None
+    cost, c, picks = min(cands)
+    parts = Counter((copies[i][2], copies[i][3], copies[i][4]) for i in picks)
+    return cost, c, [(n, lab, code, nm) for (lab, code, nm), n in parts.items()]
+
+
+def parse_amount(spec, lst, doc):
+    uw = doc.get("unit_weights_g", {}).get(lst)
+    if not spec:
+        return dict(kind="kg", value=1.0, text="1 kg (no amount given)") if uw else dict(kind="pack", value=1, text="1 pack (no amount given)")
+    s = spec.strip().lower()
+    m = re.match(r"^(\d+(?:\.\d+)?)\s*(kg|g|l|ml)$", s)
+    if m:
+        v = float(m.group(1)) * (0.001 if m.group(2) in ("g", "ml") else 1)
+        b = "l" if m.group(2) in ("l", "ml") else "kg"
+        return dict(kind=b, value=round(v, 4), text=f"{v:g} {b}")
+    m = re.match(r"^(\d+)u$", s)
+    if m:
+        return dict(kind="units", value=float(m.group(1)), text=f"{int(m.group(1))} items (bags, rolls, cans; a pack whose name gives no count is one item)")
+    m = re.match(r"^(\d+)$", s)
+    if m:
+        v = int(m.group(1))
+        if uw:
+            return dict(kind="kg", value=round(v * uw / 1000, 3), text=f"{v} × ≈{uw} g = ≈{v * uw / 1000:g} kg (estimate from products.json)")
+        return dict(kind="pack", value=v, text=f"{v} packs")
+    if s == "large":
+        return dict(kind="large", value=None, text="large pack")
+    die(f"amount {spec!r}: use N (a count), Nkg, Ng, Nl, Nml, Nu (items such as bags or rolls) or large", 2)
+
+
+def plausible(r, med):
+    """a price per unit is shown only when the source size makes sense: not zero, and within 10x of the line's median."""
+    p = r.get("price_per")
+    if p is None or p <= 0.0005:
+        return False
+    m = (med or {}).get(r["price_per_basis"])
+    return not (m and (p > 10 * m or p < m / 10))
+
+
+def fmt_per(p, basis):
+    b = {"per kilo": "kg", "per litre": "l", "per unit": "unit", "per metre": "m"}.get(basis, basis)
+    return (f"{p:.2f}" if p >= 1 else f"{p:.4f}") + "/" + b
+
+
+def is_common(r, common):
+    """rule 28: does this pack have the list's common size?"""
+    if not common or common == "by weight":
+        return None
+    m = re.match(r"^(\d+(?:\.\d+)?)\s*(items|units|g|kg|ml|l|m)$", common.strip())
+    if not m:
+        return None
+    v, u = float(m.group(1)), m.group(2)
+    if u == "items":
+        return (count_of(r) or 1) == int(v)
+    sz, b = size_in_basis(r)
+    if not sz:
+        return False
+    want = {"g": (v / 1000, "kg"), "kg": (v, "kg"), "ml": (v / 1000, "l"), "l": (v, "l"), "units": (v, "unit"), "m": (v, "m")}[u]
+    return b == want[1] and abs(sz - want[0]) <= 0.01 * want[0]
+
+
+def cmd_basket(args, paths):
+    doc = load_products()
+    clubs = parse_clubs(args.clubs)
+    lines = {}
+    for sp in args.lines:
+        lid, eq, rest = sp.partition("=")
+        if not eq:
+            rest = sp
+            lid = sp.partition(":")[0]
+        lst, _, amt = rest.partition(":")
+        if lst not in doc["lists"]:
+            die(f"no saved list {lst!r}; run `products` for the list ids", 2)
+        if not re.match(r"^[\w.-]+$", lid):
+            die(f"line id {lid!r}: use letters, digits, _ . -", 2)
+        lines[lid] = (lst, parse_amount(amt, lst, doc))
+    ids = store_ids(args.store) if args.store else list(DEFAULT_IDS)
+    skip = store_ids(args.skip, default=[]) if args.skip else []
+    w_ = World(paths, [s for s in ids if s not in skip])
+    served = [s for s in ids if s in w_.c]
+    left_out = {s: "skipped (--skip)" for s in skip if s in ids}
+    left_out.update({s: why for s, why in w_.refused.items()})
+    book = DealBook(w_, clubs, args.coupons)
+    work = new_work(args.name, {lid: doc["lists"][lst]["name"] for lid, (lst, a) in lines.items()}, served, left_out)
+    tagdef = doc.get("tags", {})
+    doubts, res = {}, []
+    for lid, (lst, amount) in lines.items():
+        L = doc["lists"][lst]
+        WL = work["lines"][lid]
+        WL["list"] = lst
+        utags = set(L.get("unsure_tags", []))
+        rows, gone = [], []
+        for it in L["items"]:
+            cells = {}
+            for sid in it["stores"]:
+                if sid not in served:
+                    continue
+                r = w_.c[sid]["products"].get(it["code"])
+                if r:
+                    cells[sid] = r
+                else:
+                    gone.append(f"{SHORT[sid]} {it['code']} {it['name']}")
+            if cells:
+                rows.append((it, cells))
+        pb = defaultdict(list)
+        for it, c in rows:
+            for r in c.values():
+                if r.get("price_per") and not r["sold_by_weight"]:
+                    pb[r["price_per_basis"]].append(r["price_per"])
+        med = {b: sorted(v)[len(v) // 2] for b, v in pb.items()}
+        # rule 31: price per item far out of line with the line's other packs
+        ppi = [r["shelf_price"] / count_of(r) for it, c in rows for r in c.values()
+               if not r["sold_by_weight"] and count_of(r) and r["shelf_price"]]
+        med_item = sorted(ppi)[len(ppi) // 2] if len(ppi) >= 5 else None
+
+        def tags_of(it, r):
+            tg = list(it.get("tags", []))
+            if med_item and "check_size" not in tg and count_of(r) and r["shelf_price"] and not r["sold_by_weight"]:
+                x = r["shelf_price"] / count_of(r)
+                if x < med_item / CHECK_SIZE_FACTOR or x > med_item * CHECK_SIZE_FACTOR:
+                    tg.append("check_size")
+            return tg
+
+        def unsure_of(it, sid, r):
+            u = it.get("unsure")
+            return u is True or (isinstance(u, list) and sid in u) or bool(set(tags_of(it, r)) & utags)
+
+        if amount["kind"] == "large":
+            fit = [r for it, c in rows for sid, r in c.items() if not unsure_of(it, sid, r) and "check_size" not in tags_of(it, r)]
+            counts = [count_of(r) for r in fit if not r["sold_by_weight"]]
+            if any(counts):
+                big = max(c for c in counts if c)
+                amount = dict(kind="units", value=float(big), text=f"large pack = {big} items, the largest pack any store sells "
+                                                                    f"(a pack whose name gives no count is one item; check-size packs never set it alone)")
+            else:
+                sz = [size_in_basis(r) for r in fit if not r["sold_by_weight"] and plausible(r, med)]
+                sz = [x for x in sz if x[0] and x[1] in ("kg", "l")]
+                if sz:
+                    big = max(sz)
+                    amount = dict(kind=big[1], value=round(big[0], 4), text=f"large pack = {big[0]:g} {big[1]}, the largest pack any store sells")
+                else:
+                    amount = dict(kind="pack", value=1, text="large pack: no size or count known, 1 pack")
+        WL["amount"] = amount["text"]
+        WL["amount_kind"] = amount["kind"]
+        common = L.get("common_size")
+        table, opts, others, wts = [], defaultdict(list), defaultdict(list), defaultdict(list)
+        for it, cells in rows:
+            u = it.get("unsure")
+            dtag = doubts.setdefault(it["doubt"], f"D{len(doubts) + 1}") if it.get("doubt") else ""
+            row_cells, row_info, row_tags = {}, {}, set()
+            for sid, r in cells.items():
+                tg = tags_of(it, r)
+                row_tags |= set(tg)
+                by_rule = bool(set(tg) & utags)
+                uns = u is True or (isinstance(u, list) and sid in u) or by_rule
+                dids = w_.deals_for(sid, r["barcode"])
+                refs = list(dict.fromkeys(x for x in (book.file(sid, d, r["barcode"]) for d in dids) if x))
+                txt = f"{r['shelf_price']:.2f}" if r["shelf_price"] is not None else "?"
+                if r["sold_by_weight"]:
+                    txt += "/kg"
+                elif r.get("price_per") is not None:
+                    txt += " " + (fmt_per(r["price_per"], r["price_per_basis"]) if plausible(r, med) else "unknown/unit")
+                cnt = count_of(r)
+                if cnt and amount["kind"] in ("pack", "units") and not r["sold_by_weight"]:
+                    txt += f" ({cnt} items)"
+                if refs:
+                    txt += " " + ",".join(refs)
+                if uns:
+                    txt += " U"
+                row_cells[sid] = txt
+                row_info[sid] = dict(shelf=r["shelf_price"], deals=dids, unsure=uns, tags=tg)
+                p = add_product(WL, w_.with_same(r, deals=False), "list", dids)
+                p["outcome"] = "unsure" if uns else "accept"
+                p["show"] = p["by_rule"] = by_rule    # unsure by the list's tags: shown, never counted
+                p["reason"] = "; ".join(filter(None, [it.get("doubt", "")] + [tagdef.get(t, {}).get("text", t) for t in tg]))
+                if uns or r["shelf_price"] is None:
+                    continue
+                marks = [tagdef.get(t, {}).get("mark", t) for t in tg] + ([dtag] if dtag else [])
+                nm = (r["name"] or r["description"])[:28] + (f" [{' '.join(marks)}]" if marks else "")
+                if r["sold_by_weight"]:
+                    if amount["kind"] == "kg":
+                        a = amount["value"]
+                        wts[sid].append((round(r["shelf_price"] * a, 2), f"{a:g} kg × {r['shelf_price']:.2f} {r['barcode']} {nm}"))
+                        for cost, calc, ref in weight_deals(book, sid, r, a):
+                            wts[sid].append((cost, f"{calc} [{ref}] {r['barcode']} {nm}"))
+                    continue
+                sb, basis = size_in_basis(r)
+                q = None
+                if amount["kind"] == "pack":
+                    q = 1
+                elif amount["kind"] in ("kg", "l") and sb and basis == amount["kind"] and plausible(r, med):
+                    q = max(1, round(sb * 100))
+                elif amount["kind"] == "units":
+                    q = cnt or 1                      # rule 27
+                if not q:
+                    continue
+                if cnt and amount["kind"] == "pack":
+                    nm += f" ({cnt} items)"
+                target = opts
+                if amount["kind"] == "pack" and is_common(r, common) is False:
+                    target = others
+                target[sid].append((q, r["shelf_price"], f"{r['shelf_price']:.2f}", r["barcode"], nm, None, r))
+                for M, setp, lab, lim in deal_sets(book, sid, r):
+                    target[sid].append((q * M, setp, lab, r["barcode"], nm, lim, r))
+            size_txt = it.get("size", "")
+            if cells and all(not r["sold_by_weight"] and r.get("price_per") is not None and not plausible(r, med) for r in cells.values()):
+                size_txt = f"unknown (file: {size_txt})"
+            all_tags = list(it.get("tags", [])) + sorted(t for t in row_tags if t not in it.get("tags", []))
+            table.append((it, size_txt, row_cells, [tagdef.get(t, {}).get("mark", t) for t in all_tags], dtag, row_info))
+        # upkeep: new and gone
+        m = list_matcher(L)
+        known = {it["code"] for it in L["items"]} | set(L.get("other_matches", []))
+        new = []
+        for sid in served:
+            for r in w_.c[sid]["products"].values():
+                if r["barcode"] in known:
+                    continue
+                if match(text_of(r), m["words"], False, m["with_"], m["not_"]):
+                    dids = w_.deals_for(sid, r["barcode"])
+                    refs = list(dict.fromkeys(x for x in (book.file(sid, d, r["barcode"]) for d in dids) if x))
+                    new.append(f"{SHORT[sid]} | {r['barcode']} | {r['name']}"
+                               + (f" [{r['description']}]" if r["description"] and r["description"] != r["name"] else "")
+                               + (f" | {r['shelf_price']:.2f}{'/kg' if r['sold_by_weight'] else ''}" if r["shelf_price"] is not None else "")
+                               + (" " + ",".join(refs) if refs else ""))
+                    add_product(WL, w_.with_same(r, deals=False), "upkeep", dids)
+        T = {"pack": lambda v: int(v), "units": lambda v: int(round(v)), "kg": lambda v: int(round(v * 100)),
+             "l": lambda v: int(round(v * 100))}.get(amount["kind"], lambda v: 0)(amount["value"] or 0)
+        unit_name = {"pack": "packs", "units": "items", "kg": "kg", "l": "l"}.get(amount["kind"], "")
+
+        def show(n):
+            return f"{n / 100:g} {unit_name}" if amount["kind"] in ("kg", "l") else f"{n} {unit_name}"
+
+        def fmt(m_):
+            cost, c, parts = m_
+            calc = " + ".join(f"{n} × {lab}" for n, lab, code, nm in parts)
+            who = " ; ".join(f"{code} {nm}" for code, nm in dict.fromkeys((p[2], p[3]) for p in parts))
+            per = ""
+            if amount["kind"] in ("kg", "l"):
+                per = f", {cost / (c / 100):.2f} per {unit_name}"
+            elif amount["kind"] == "units":
+                per = f", {cost / c:.2f} per item"
+            return cost, f"{calc} = {show(c)}{per} | {who}"
+
+        def ways_for(pool):
+            by_code = defaultdict(list)
+            for o in pool:
+                by_code[o[3]].append(o[:6])
+            singles = [x for x in (cheapest_mix(oo, T) for oo in by_code.values()) if x]
+            fs = sorted(fmt(x) for x in singles)
+            mix = cheapest_mix([o[:6] for o in pool], T)
+            found = []
+            if mix and len({p[2] for p in mix[2]}) > 1 and (not fs or mix[0] < fs[0][0] - 0.005):
+                found.append((mix[0], "MIX " + fmt(mix)[1]))
+            return found + fs
+
+        ways, other_ways = {}, {}
+        for sid in served:
+            found = list(wts[sid])
+            if T:
+                found += ways_for(opts[sid])
+            found.sort()
+            ways[sid] = found[:3]
+            if T and others[sid]:
+                best = ways[sid][0][0] if ways[sid] else None
+                o = []
+                best_pu = None
+                if best is not None and opts[sid]:
+                    rr = [x[6] for x in opts[sid]]
+                    sz = [size_in_basis(r)[0] for r in rr if size_in_basis(r)[0]]
+                    if sz and len(set(round(s, 4) for s in sz)) == 1:
+                        best_pu = (best / (T * sz[0]), size_in_basis(rr[0])[1])
+                for cost, txt in ways_for(others[sid])[:3]:
+                    diff = f"{cost - best:+.2f} for {T} packs vs the cheapest common-size way" if best is not None else "no common-size way"
+                    if best_pu:
+                        codes = [x for x in others[sid] if txt.split(" | ")[-1].startswith(x[3])]
+                        if codes:
+                            s2, b2 = size_in_basis(codes[0][6])
+                            if s2 and b2 == best_pu[1]:
+                                diff += f"; {cost / (T * s2) - best_pu[0]:+.2f} per {UNIT_EN.get(b2, b2).rstrip('s')}"
+                    o.append((cost, f"{txt} ({diff})"))
+                other_ways[sid] = o
+        res.append(dict(line=lid, list=lst, L=L, amount=amount, table=table, ways=ways, other_ways=other_ways, new=new, gone=gone))
+    save_work(paths, work)
+
+    # ---- output: a flat table by default, --json for the same content as JSON
+    stores_ = [SHORT[s] for s in served]
+    clubs_txt = ", ".join(f"{k}:{v}" for k, vs in clubs.items() for v in vs) or "none"
+    head = [f"BASKET {args.name} | working list started | clubs: {clubs_txt} | coupons: {'yes' if args.coupons else 'none confirmed'} | prices in NIS"]
+    for sid in served:
+        b = w_.brief[sid]
+        head.append(f"STORE {SHORT[sid]} {sid} | {b['status']} | as of {b['as_of']} | delivery {SID[sid].get('delivery_fee') or 0:.2f}"
+                    + (f" | minimum order {SID[sid]['minimum_order']:.2f}" if SID[sid].get("minimum_order") else "")
+                    + (" | " + "; ".join(b["reasons"]) if b["reasons"] else ""))
+    for sid, why in left_out.items():
+        head.append(f"STORE {SHORT[sid]} {sid} | LEFT OUT | {why}")
+    head.append("CELL: shelf price (NIS; /kg when sold by weight), price per kg, l, unit or m (unknown: the source size is impossible), "
+                "(N items) for a multipack, deal refs; U = unsure: shown, never counted. TAGS: "
+                + "; ".join(f"{d['mark']} {d['text']}" for t, d in tagdef.items()))
+    body, n_rows, n_new, n_gone = [], 0, 0, 0
+    for x in res:
+        L = x["L"]
+        body.append("")
+        body.append(f"== {x['line']} = {x['list']} | {L['name']} | fits: {L['fits']} | {L['checked']} {L['made']}"
+                    + (f" | unsure tags: {', '.join(L['unsure_tags'])}" if L.get("unsure_tags") else "")
+                    + (f" | common size: {L['common_size']}" if L.get("common_size") else "") + f" | amount: {x['amount']['text']}")
+        body.append("code | name | size | " + " | ".join(stores_) + " | tags")
+        for it, size_txt, cells, ct, dt, _ in x["table"]:
+            body.append(" | ".join([it["code"], it["name"], size_txt] + [cells.get(s, "-") for s in served] + [" ".join(ct + ([dt] if dt else []))]))
+        n_rows += len(x["table"])
+        body.append(f"count: {len(x['table'])} products")
+        for sid in served:
+            top = [f"{cost:.2f} = {calc}" for cost, calc in x["ways"].get(sid, [])]
+            label = "ways (common size)" if x["amount"]["kind"] == "pack" and L.get("common_size") not in (None, "by weight") else "ways"
+            body.append(f"{label} {SHORT[sid]}: " + (" || ".join(top) if top else "none from counted products (all unsure, missing, or size unknown)"))
+            if x["other_ways"].get(sid):
+                body.append(f"other sizes {SHORT[sid]}: " + " || ".join(f"{c:.2f} = {t}" for c, t in x["other_ways"][sid]))
+        body.append(f"upkeep: {len(x['new'])} new, {len(x['gone'])} gone")
+        body += ["NEW " + n for n in x["new"]] + ["GONE " + g for g in x["gone"]]
+        n_new += len(x["new"])
+        n_gone += len(x["gone"])
+    foot = ["", "DOUBTS: " + " | ".join(f"{v} {k}" for k, v in doubts.items())] if doubts else [""]
+    foot.append("DEALS (usable; identical deals share a ref; full rows: deals --id ID --store ID):")
+    n_deals = 0
+    for sid in served:
+        for ref, e in book.used[sid].items():
+            foot.append(f"{ref} ({'='.join(e['ids'])}): {e['text']}")
+            n_deals += len(e["ids"])
+    for sid in served:
+        if book.notes[sid]:
+            foot.append(f"STORE NOTE {SHORT[sid]}: " + " | ".join(f"deal {d} \"{e['text']}\" covers {e['items']} products, {len(e['codes'])} of this basket's rows"
+                                                                  for d, e in book.notes[sid].items()))
+            n_deals += len(book.notes[sid])
+    for sid in served:
+        if book.unusable[sid]:
+            cl = {d: e for d, e in book.unusable[sid].items() if e["kind"] == "club"}
+            cp = {d: e for d, e in book.unusable[sid].items() if e["kind"] == "coupon"}
+            foot.append(f"NOT USABLE {SHORT[sid]}: {len(cl)} club deals, {len(cp)} coupon deals on this basket's rows (offer as questions): "
+                        + " | ".join(f"{d} \"{e['text']}\" ({len(e['codes'])} rows)" for d, e in list(cl.items()) + list(cp.items())))
+            n_deals += len(book.unusable[sid])
+    counts = f"count: {len(res)} lines, {n_rows} products, {n_new} new, {n_gone} gone, {n_deals} deals, {len(served)} stores"
+    if args.json:
+        print(json.dumps(dict(command="basket", head=head, count=len(res),
+                              counts=dict(lines=len(res), products=n_rows, new=n_new, gone=n_gone, deals=n_deals),
+                              stores={SHORT[s]: w_.brief[s] for s in served}, left_out=left_out,
+                              lines=[dict(line=x["line"], list=x["list"], amount=x["amount"]["text"], count=len(x["table"]),
+                                          rows=[dict(code=it["code"], name=it["name"], size=st_, tags=ct, doubt=dt,
+                                                     cells={SHORT[s]: dict(info[s], text=c[s]) for s in c})
+                                                for it, st_, c, ct, dt, info in x["table"]],
+                                          ways={SHORT[s]: v for s, v in x["ways"].items()},
+                                          other_sizes={SHORT[s]: v for s, v in x["other_ways"].items()},
+                                          new=x["new"], gone=x["gone"]) for x in res],
+                              doubts={v: k for k, v in doubts.items()},
+                              deals={SHORT[s]: dict(book.used[s]) for s in served},
+                              notes={SHORT[s]: {d: dict(e, codes=sorted(e["codes"])) for d, e in book.notes[s].items()} for s in served},
+                              not_usable={SHORT[s]: {d: dict(e, codes=sorted(e["codes"])) for d, e in book.unusable[s].items()} for s in served}),
+                         ensure_ascii=False))
+    else:
+        print("\n".join(head + body + foot + [counts]))
+    print(counts, file=sys.stderr)
+    sys.exit(0)
+
+
+# ---------------------------------------------------------------- list commands
+def parse_lines(items):
+    lines = {}
+    for x in items:
+        k, _, t = x.partition("=")
+        if not re.match(r"^[\w.-]+$", k):
+            die(f"line id {k!r}: use letters, digits, _ . -", 2)
+        lines[k] = t or k
+    return lines
+
+
+def cmd_list(args, paths):
+    sub = args.lcmd
+    if sub == "start":
+        status = read_status(paths).get("stores", {})
+        skip = store_ids(args.skip, default=[]) if args.skip else []
+        served = [s for s in DEFAULT_IDS if s not in skip and status.get(s, {}).get("status") not in (None, "FAILED", "BLOCKED")]
+        left_out = {s: "skipped (--skip)" for s in skip}
+        left_out.update({s: f"{status[s]['status']}" if s in status else "not updated" for s in DEFAULT_IDS if s not in served and s not in skip})
+        lines = parse_lines(args.lines)
+        w = new_work(args.name, lines, served, left_out)
+        save_work(paths, w)
+        out(dict(command="list start", basket=args.name, count=len(lines), lines=lines, stores=served, left_out=left_out),
+            f"count: {len(lines)} lines, {len(served)} stores")
+    w = load_work(paths, current_basket(paths, args))
+    if sub == "add":
+        added = parse_lines(args.lines)
+        for k in added:
+            if k in w["lines"]:
+                die(f"line {k!r} already exists in basket {w['basket']!r}", 2)
+        for k, t in added.items():
+            w["lines"][k] = new_line(t)
+        save_work(paths, w)
+        out(dict(command="list add", basket=w["basket"], count=len(added), lines=added), f"count: {len(added)} lines added")
+    if sub == "show":
+        L = get_line(w, args.line)
+        st = set(store_ids(args.store)) if args.store else None
+        rows = [p for p in L["products"].values() if visible(L, p) and (st is None or p["store"] in st) and (not args.open or not p["outcome"])]
+        hidden = sum(1 for p in L["products"].values() if not visible(L, p))
+        rows.sort(key=lambda p: (p["store"], p["price_per"] if p.get("price_per") is not None else 1e9))
+        print(json.dumps(dict(command="list show", basket=w["basket"], line=args.line, text=L["text"], list=L["list"], amount=L.get("amount"),
+                              count=len(rows), hidden_helper_rows=hidden, choices=L["choices"],
+                              searches=[f"{s['by']}: {' '.join(s['words'])} ({s['count']} found)" for s in L["searches"]]), ensure_ascii=False))
+        for p in rows:
+            print(row_line(p))
+        print(f"count: {len(rows)} products ({hidden} helper rows hidden)", file=sys.stderr)
+        sys.exit(0)
+    if sub == "mark":
+        L = get_line(w, args.line)
+        reason = " ".join(args.reason or [])
+        if args.outcome == "reject" and not reason:
+            die("reject needs --reason TEXT", 2)
+        if not (args.codes or args.match or args.rest):
+            die("mark needs CODE[@STORE] ..., --match WORD or --rest", 2)
+        picked = []
+        targets = []
+        for t in args.codes or []:
+            code, _, st = t.partition("@")
+            targets.append((code, set(store_ids([st])) if st else None))
+        for key, p in L["products"].items():
+            if not visible(L, p):
+                continue
+            hit = (args.rest and not p["outcome"]) or (args.match and any(norm(x) in text_of(p) for x in args.match)) \
+                or any(p["code"] == c and (s is None or p["store"] in s) for c, s in targets)
+            if hit:
+                picked.append(p)
+        if not picked:
+            die("nothing matched; check the codes, --match words or --rest", 1)
+        for p in picked:
+            p["outcome"] = args.outcome
+            if reason:
+                p["reason"] = reason
+            if args.show:
+                p["show"] = True
+            if args.outcome == "accept":
+                p["by_rule"] = False
+        save_work(paths, w)
+        print(json.dumps(dict(command="list mark", line=args.line, outcome=args.outcome, count=len(picked)), ensure_ascii=False))
+        for p in picked:
+            print(row_line(p))
+        print(f"count: {len(picked)} marked {args.outcome} - reread them", file=sys.stderr)
+        sys.exit(0)
+    if sub == "choose":
+        specs = []
+        if args.file:
+            try:
+                for i, ln in enumerate(open(args.file, encoding="utf-8"), 1):
+                    if ln.strip():
+                        specs.append(json.loads(ln))
+            except (OSError, ValueError) as e:
+                die(f"choose --file: {e}", 2)
+        else:
+            if not args.line or not args.store_pos:
+                die("list choose LINE STORE (CODE --qty N [--deal ID --cost X] | --missing [--offer CODE]), or list choose --file FILE", 2)
+            sp = dict(line=args.line, store=args.store_pos)
+            if args.missing:
+                sp.update(missing=True, offer=args.offer)
+            else:
+                if not args.code or args.qty is None:
+                    die("choose needs CODE and --qty N (kilos for a product sold by weight, packs otherwise)", 2)
+                sp.update(code=args.code, qty=args.qty, deal=args.deal, cost=args.cost)
+            specs.append(sp)
+        done = []
+        for sp in specs:
+            L = get_line(w, sp.get("line", ""))
+            sid = store_ids([str(sp.get("store", ""))])[0]
+            if sid not in w["stores"]:
+                die(f"{sp['line']}: {sid} is not in this basket ({w['left_out'].get(sid, 'not served')})", 2)
+            if sp.get("missing"):
+                if sp.get("offer") and f"{sid}:{sp['offer']}" not in L["products"]:
+                    die(f"{sp['line']}: offer {sp['offer']} is not on the line in {sid}", 2)
+                L["choices"][sid] = dict(missing=True, offer=sp.get("offer"))
+                done.append(f"{sp['line']} {SHORT[sid]} missing" + (f", offer {sp['offer']} (shown, not counted)" if sp.get("offer") else ""))
+                continue
+            p = L["products"].get(f"{sid}:{sp.get('code')}")
+            if not p:
+                die(f"{sp['line']}: {sid}:{sp.get('code')} is not on the line; search for it with --line first", 2)
+            qty = num(sp.get("qty"))
+            if not qty or qty <= 0:
+                die(f"{sp['line']} {sid}: --qty must be a positive number", 2)
+            unit = "kg" if p["sold_by_weight"] else "packs"
+            if unit == "packs" and qty != int(qty):           # rule 30
+                die(f"{sp['line']} {sid}: {sp['code']} is sold in packs; --qty {qty:g} is not a whole number of packs", 2)
+            if sp.get("deal"):
+                if sp["deal"] not in p["deals"]:
+                    die(f"{sp['line']} {sid}: deal {sp['deal']} is not attached to {sp['code']}; attached: {p['deals']}", 2)
+                if sp.get("cost") is None:
+                    die(f"{sp['line']} {sid}: a deal needs --cost (the counted cost for this line, NIS)", 2)
+                cost = round(num(sp["cost"]), 2)
+            else:
+                cost = round(p["shelf_price"] * qty, 2)
+            L["choices"][sid] = dict(code=sp["code"], name=p["name"], qty=qty, unit=unit, shelf_price=p["shelf_price"], deal=sp.get("deal"), cost=cost)
+            done.append(f"{sp['line']} {SHORT[sid]} {sp['code']} × {qty:g} {unit} = {cost:.2f}" + (f" (deal {sp['deal']})" if sp.get("deal") else ""))
+        save_work(paths, w)
+        out(dict(command="list choose", count=len(done), recorded=done), f"count: {len(done)} choices")
+    if sub in ("check", "total"):
+        fails = check_work(w)
+        if sub == "check" or fails:
+            out(dict(command=f"list {sub}", basket=w["basket"], ok=not fails, count=len(fails), failures=fails,
+                     left_out=w["left_out"]),
+                f"count: {len(fails)} failures" + (" (total refused until list check passes)" if sub == "total" and fails else ""),
+                0 if not fails else 1)
+        served = w["stores"]
+        status = read_status(paths).get("stores", {})
+        tot = {}
+        for sid in served:
+            items = sum(L["choices"][sid]["cost"] for L in w["lines"].values() if not L["choices"][sid].get("missing"))
+            missing = [lid for lid, L in w["lines"].items() if L["choices"][sid].get("missing")]
+            offers = {lid: L["choices"][sid]["offer"] for lid, L in w["lines"].items() if L["choices"][sid].get("offer")}
+            fee = SID[sid].get("delivery_fee") or 0.0
+            mo = SID[sid].get("minimum_order")
+            tot[SHORT[sid]] = dict(store=sid, items=round(items, 2), delivery=fee, total=round(items + fee, 2), missing=missing,
+                                   offered_not_counted=offers, status=status.get(sid, {}).get("status", ""),
+                                   reasons=status.get(sid, {}).get("reasons", []), as_of=status.get(sid, {}).get("as_of", ""),
+                                   minimum_order=mo, below_minimum_order=bool(mo and items < mo))
+        common = [lid for lid, L in w["lines"].items() if all(not L["choices"][sid].get("missing") for sid in served)]
+        fair = dict(lines=common, left_out=[lid for lid in w["lines"] if lid not in common],
+                    items={SHORT[sid]: round(sum(w["lines"][lid]["choices"][sid]["cost"] for lid in common), 2) for sid in served})
+        local = [sid for sid in served if not (SID[sid].get("delivery_fee") or 0)]
+        split, by_store, gap, ties, wins = {}, defaultdict(list), [], {}, Counter()
+        for lid, L in w["lines"].items():
+            opts_ = [(L["choices"][sid]["cost"], sid) for sid in local if not L["choices"][sid].get("missing")]
+            if not opts_:
+                gap.append(lid)
+                continue
+            lo = min(c for c, _ in opts_)
+            ties[lid] = (lo, [sid for c, sid in opts_ if abs(c - lo) < 0.005])
+            if len(ties[lid][1]) == 1:
+                wins[ties[lid][1][0]] += 1
+        for lid, (lo, sids) in ties.items():
+            sid = max(sids, key=lambda s: (wins[s], -local.index(s)))    # a tie goes to the store already in the walk
+            split[lid] = dict(store=SHORT[sid], cost=lo)
+            by_store[SHORT[sid]].append(lid)
+        split_total = round(sum(v["cost"] for v in split.values()), 2)
+        walk = dict(local_stores=[SHORT[s] for s in local], split=split, stores_in_split=dict(by_store), split_total=split_total,
+                    missing_in_every_local_store=gap,
+                    each_local_store={SHORT[s]: dict(items=tot[SHORT[s]]["items"], missing=tot[SHORT[s]]["missing"]) for s in local},
+                    line=(f"Walking: {' and '.join(by_store)}, ₪{split_total:.2f}" + (f" (not in any local store: {', '.join(gap)})" if gap else "")
+                          + "; one store: " + ", ".join(f"{SHORT[s]} ₪{tot[SHORT[s]]['items']:.2f}"
+                                                       + (f" (missing {', '.join(tot[SHORT[s]]['missing'])})" if tot[SHORT[s]]["missing"] else "")
+                                                       for s in sorted(local, key=lambda s: tot[SHORT[s]]["items"]))) if local else "no local store in this basket")
+        left = {SHORT[s]: why for s, why in w["left_out"].items()}
+        out(dict(command="list total", basket=w["basket"], count=len(tot), currency="NIS", totals=tot, common_items=fair,
+                 without_delivery=walk, left_out=left),
+            f"count: {len(tot)} stores" + (f"; left out: {', '.join(f'{k} ({v[:40]})' for k, v in left.items())}" if left else ""))
+
+
+# ---------------------------------------------------------------- products
+def common_size_of(items):
+    """rule 28: an item count when most names state one, otherwise the commonest size, or 'by weight'."""
+    if not items:
+        return None
+    counts = [count_of(dict(name=it["name"], description="")) for it in items]
+    stated = [c for c in counts if c]
+    if len(stated) * 2 > len(items):
+        return f"{Counter(stated).most_common(1)[0][0]} items"
+    sizes = Counter(it.get("size", "") for it in items if it.get("size") not in (None, "", "unknown"))
+    return sizes.most_common(1)[0][0] if sizes else None
+
+
+def cmd_products(args, paths):
+    doc = load_products()
+    if args.pcmd != "save":
+        idx = [dict(id=k, name=v["name"], fits=v["fits"], checked=v["checked"], codes=len(v["items"]),
+                    common_size=v.get("common_size")) for k, v in doc["lists"].items()]
+        print(json.dumps(dict(command="products", count=len(idx)), ensure_ascii=False))
+        for x in idx:
+            print(f"{x['id']} | {x['name']} | {x['fits']} | {x['checked']}, {x['codes']} codes" + (f", common size {x['common_size']}" if x["common_size"] else ""))
+        print(f"count: {len(idx)} lists", file=sys.stderr)
+        sys.exit(0)
+    lst = args.list
+    if not re.match(r"^[\w.-]+$", lst):
+        die(f"list id {lst!r}: use letters, digits, _ . -", 2)
+    w = load_work(paths, current_basket(paths, args))
+    L = get_line(w, args.line)
+    open_ = [k for k, p in L["products"].items() if not p["outcome"]]
+    if open_:
+        die(f"{len(open_)} products on the line have no outcome; mark them first", 1, open=open_[:20])
+    old = doc["lists"].get(lst)
+    if old is None and not (args.name and args.fits):
+        die("a new list needs --name TEXT and --fits TEXT", 2)
+    my_words = [x for s in L["searches"] if s["by"] == "me" for x in s["words"]]
+    entry = old or dict(name=" ".join(args.name), fits=" ".join(args.fits), checked="", source=f"search of basket {w['basket']}",
+                        made=f"{today()[:4]}-{today()[4:6]}-{today()[6:]}", words=[], items=[], other_matches=[])
+    if old and args.name:
+        entry["name"] = " ".join(args.name)
+    if old and args.fits:
+        entry["fits"] = " ".join(args.fits)
+    entry["words"] = list(dict.fromkeys(entry.get("words", []) + my_words))
+    if not old:
+        helper = any("helper" in p["found_by"] for p in L["products"].values())
+        entry["checked"] = "less checked: one search with a second searcher" if helper else "less checked: one search, no second searcher"
+    items = {it["code"]: it for it in entry["items"]}
+    other = set(entry.get("other_matches", []))
+    added = rejected = 0
+    for p in L["products"].values():
+        if p["outcome"] in ("accept", "unsure"):
+            it = items.setdefault(p["code"], dict(code=p["code"], name=max(p["name"], p["description"], key=len).strip(),
+                                                  size=p.get("size", "unknown"), stores=[]))
+            if p["store"] not in it["stores"]:
+                it["stores"].append(p["store"])
+                added += 1
+            if p["outcome"] == "unsure" and not p.get("by_rule"):
+                it["unsure"] = True
+            elif p["outcome"] == "accept" and it.get("unsure") is True and p.get("found_by") != ["list"]:
+                it.pop("unsure", None)
+            if p["reason"] and p.get("found_by") != ["list"]:
+                it["doubt"] = p["reason"]
+            other.discard(p["code"])
+        elif p["outcome"] == "reject" and p["code"] not in items:
+            other.add(p["code"])
+            rejected += 1
+    dropped = 0
+    if args.drop_gone:
+        status = read_status(paths).get("stores", {})
+        caches = {}
+        for sid in {s for it in items.values() for s in it["stores"]}:
+            if status.get(sid, {}).get("status") in ("OK", "STALE", "PARTIAL"):
+                try:
+                    caches[sid] = set(json.load(open(os.path.join(paths.cache, sid + ".json"), encoding="utf-8"))["products"])
+                except (OSError, ValueError):
+                    pass
+        for it in items.values():
+            keep = [s for s in it["stores"] if s not in caches or it["code"] in caches[s]]
+            dropped += len(it["stores"]) - len(keep)
+            it["stores"] = keep
+        items = {k: v for k, v in items.items() if v["stores"]}
+    entry["items"] = sorted(items.values(), key=lambda x: x["code"])
+    entry["other_matches"] = sorted(other)
+    if not old or not entry.get("common_size"):
+        entry["common_size"] = common_size_of([it for it in entry["items"] if not it.get("unsure")])
+    doc["lists"][lst] = entry
+    write_products(doc, lst)
+    out(dict(command="products save", written=True, list=lst, count=len(entry["items"]), store_rows_added=added,
+             other_matches_added=rejected, store_rows_dropped_gone=dropped, words=entry["words"], common_size=entry.get("common_size"),
+             note="your computer may not keep this file: keep the new products in memory and show them to the user"),
+        f"count: {len(entry['items'])} codes saved in list {lst}")
+
+
+# ---------------------------------------------------------------- lookups: search, barcode, weighed, deals, clubs
+def cmd_search(args, paths):
+    if args.line and args.by not in ("me", "helper"):
+        die("search --line LINE needs --by me|helper", 2)
+    ids = store_ids(args.store) if args.store else list(DEFAULT_IDS)
+    w = World(paths, ids)
+    words = [norm(x) for x in args.words]
+    nots = [norm(x) for x in args.not_ or []]
+    res = []
+    for sid in ids:
+        if sid not in w.c:
+            continue
+        for r in w.c[sid]["products"].values():
+            hit = match(text_of(r), words, args.all, (), nots)
+            if hit:
+                rr = w.with_same(r)
+                rr["matched_words"] = hit
+                res.append(rr)
+    per = Counter(SHORT[r["store"]] for r in res)
+    if args.line:
+        wk = load_work(paths, current_basket(paths, args))
+        L = get_line(wk, args.line)
+        L["searches"].append(dict(by=args.by, words=args.words, all=args.all, not_=args.not_ or [], count=len(res)))
+        for r in res:
+            if r["store"] in wk["stores"]:
+                add_product(L, r, args.by, [d["id"] for d in r["deals"]])
+        save_work(paths, wk)
+    out(dict(command="search", words=args.words, all=args.all, not_words=args.not_ or [], count=len(res), count_per_store=dict(per),
+             written_to_line=args.line, **w.meta(), products=res),
+        f"count: {len(res)} products ({', '.join(f'{k} {v}' for k, v in per.items()) or 'none'})"
+        + (f"; written to line {args.line} as {args.by}" if args.line else ""))
+
+
+def cmd_barcode(args, paths):
+    ids = store_ids(args.store) if args.store else list(DEFAULT_IDS)
+    w = World(paths, ids)
+    want = {p.lstrip("0") for p in args.codes}
+    res = [w.with_same(r) for sid in ids if sid in w.c for r in w.c[sid]["products"].values() if r["barcode"].lstrip("0") in want]
+    found = {(r["barcode"].lstrip("0")) for r in res}
+    out(dict(command="barcode", codes=args.codes, count=len(res), not_found=[p for p in args.codes if p.lstrip("0") not in found],
+             **w.meta(), products=res), f"count: {len(res)} products")
+
+
+def cmd_weighed(args, paths):
+    ids = store_ids(args.store)
+    w = World(paths, ids)
+    res = [w.with_same(r) for sid in ids if sid in w.c for r in w.c[sid]["products"].values() if r["sold_by_weight"]]
+    out(dict(command="weighed", count=len(res), price_unit="NIS per kilo", **w.meta(), products=res), f"count: {len(res)} products sold by weight")
+
+
+def cmd_deals(args, paths):
+    ids = store_ids(args.store)
+    w = World(paths, ids)
+    want = {x.lstrip("0") for x in args.id}
+    res = []
+    for sid in ids:
+        if sid not in w.c:
+            continue
+        prods = w.c[sid]["products"]
+        rm = CFG["reward_meaning"].get(SID[sid]["chain_key"], {})
+        for d in w.c[sid]["deals"].values():
+            if d["id"].lstrip("0") not in want:
+                continue
+            dd = json.loads(json.dumps(d))
+            n = 0
+            for g in dd["groups"]:
+                g["item_count"] = len(g["items"])
+                for i in g["items"]:
+                    n += 1
+                    i["reward_meaning"] = rm.get(i["reward_type"], "unknown")
+                    i["quantity_unit"] = "kilos" if i.get("weighted") == "1" else "items"
+                    pr = prods.get(i["barcode"])
+                    i["shelf_price"] = pr["shelf_price"] if pr else ""
+                    i["name_in_store"] = pr["name"] if pr else ""
+            dd.update(product_count=n, group_count=len(dd["groups"]))
+            res.append(dd)
+    per = Counter(SHORT[d["store"]] for d in res)
+    out(dict(command="deals", ids=args.id, count=len(res), count_per_store=dict(per), **w.meta(), deals=res),
+        f"count: {len(res)} deals ({', '.join(f'{k} {v}' for k, v in per.items()) or 'none'})")
+
+
+def cmd_clubs(args, paths):
+    ids = store_ids(args.store) if args.store else list(DEFAULT_IDS)
+    w = World(paths, ids)
+    res = {}
+    for sid, c in w.c.items():
+        cl, names, by_text = Counter(), {}, Counter()
+        for d in c["deals"].values():
+            for cid, nm in zip(d["club_ids"], d["club_names"]):
+                cl[cid] += 1
+                if nm:
+                    names.setdefault(cid, set()).add(nm)
+            for word in d.get("club_text", []):
+                by_text[word] += 1
+        res[sid] = dict(chain=SID[sid]["chain_key"], count=len(cl),
+                        clubs=[dict(club_id=k, club_names=sorted(names.get(k, [])) or [CFG["clubs"].get(SID[sid]["chain_key"], {}).get(k, "")],
+                                    deals=v, use=f"--clubs {SID[sid]['chain_key']}:{k}") for k, v in sorted(cl.items())],
+                        club_words_in_deal_text={k: v for k, v in by_text.items()})
+    n = sum(v["count"] for v in res.values())
+    out(dict(command="clubs", count=n, **w.meta(), clubs_by_store=res), f"count: {n} club ids across {len(res)} stores")
+
+
+# ---------------------------------------------------------------- command line
+MAIN_HELP = """\
+Grocery compare collector. Downloads today's official price and deal files from Israeli
+supermarkets, then answers lookups, keeps the working list and adds up. It never ranks,
+filters or shortens for you, and never orders, pays or signs in to a user's account.
+
+Run `update` first in each session, then the lookups. `collect.py COMMAND --help` explains
+each command and its output.
+
+Units: prices are in shekels (NIS). A product sold by weight has its price per kilo.
+"Price per unit" is per kilo (kg), litre (l), item (unit) or metre (m), from the file's
+quantity and unit; "unknown" when the file's size cannot be true. Amounts in `basket`:
+N (a count), Nkg, Ng, Nl, Nml, Nu (items: bags, rolls, cans) or large.
+
+Stores (id, number, short name): shufersal 11 SH, shufersal_online 413 SO, tivtaam 73 TT,
+ampm 578 AM, ramilevy_online 39 RL, carrefour 471 CF (optional: only with --store carrefour).
+
+Exit codes: 0 done; 1 something is open or not OK (a store not OK after update, list check
+failures, no prices yet); 2 a wrong command, store id, option or value; 3 products save could
+not write the file (the entry is printed: keep it in memory); 4 a host is blocked by this
+computer's network settings (the message names the host and every host to allow).
+
+Data folder: downloads, cache, status and working lists go to a temporary folder,
+grocery-compare-<user> in the system's temporary directory. --data DIR (or the environment
+variable GROCERY_COMPARE_WORK) picks another, for example a folder made by `update --out DIR`.
+"""
+
+
+def build_parser():
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--data", metavar="DIR", help="data folder (default: a temporary folder; see collect.py --help)")
+    stores_help = "store id, number or short name (SH SO TT AM RL CF); repeat or list several"
+    p = argparse.ArgumentParser(prog="collect.py", description=MAIN_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", metavar="COMMAND")
+    R = argparse.RawDescriptionHelpFormatter
+
+    s = sub.add_parser("update", parents=[common], formatter_class=R, help="download today's files and print every store's status",
+                       description="Download today's files for every store (Carrefour only when named) and print each store's status:\n"
+                                   "OK, STALE (newest full file from an earlier day), PARTIAL (prices exist but a change file or the deal\n"
+                                   "file failed, change files may be missing, the header mismatches, the product count is more than 10%\n"
+                                   "below the expected count, or a field is empty for the whole store), FAILED (no usable price file after\n"
+                                   "one retry), or BLOCKED (this computer's network allowlist refused the host: exit 4, the message names\n"
+                                   "the host and every host to allow). Each store line has its reasons, 'as of' time (the newest file\n"
+                                   "applied, Israel time), files applied, product count, expected count, deal counts and unknown values.\n"
+                                   "Each file is downloaded once per data folder. Exit 0 only when every store is OK, else 1.")
+    s.add_argument("--store", nargs="+", action="extend", metavar="ID", help=stores_help)
+    s.add_argument("--out", metavar="DIR", help="write the data folder to DIR (same as --data)")
+
+    sub.add_parser("status", parents=[common], help="the last update's status per store, without downloading",
+                   description="The last update's status per store, without downloading.")
+
+    s = sub.add_parser("products", parents=[common], formatter_class=R, help="the saved product lists; `products save` saves a line",
+                       description="With no argument: one line per saved list in products.json: id | name | what fits | how well\n"
+                                   "checked | number of codes | common size.\n"
+                                   "`products save LIST --line LINE` writes the working list's line into LIST (see products save --help).")
+    psub = s.add_subparsers(dest="pcmd", metavar="save")
+    ps = psub.add_parser("save", parents=[common], formatter_class=R, help="save a line of the working list as a saved list",
+                         description="Write the line's outcomes into list LIST of products.json: accepted and unsure products join\n"
+                                     "its items (with the outcome's reason as the doubt), rejected matches join other_matches, and the\n"
+                                     "words of the line's --by me searches join its words. A new list needs --name and --fits.\n"
+                                     "--drop-gone removes listed codes missing from today's files. When the file cannot be written,\n"
+                                     "the entry is printed and the exit code is 3: keep it in memory and tell the user.")
+    ps.add_argument("list", metavar="LIST")
+    ps.add_argument("--line", required=True)
+    ps.add_argument("--name", nargs="+", metavar="TEXT")
+    ps.add_argument("--fits", nargs="+", metavar="TEXT")
+    ps.add_argument("--drop-gone", action="store_true")
+    ps.add_argument("--basket", metavar="NAME", help="working list to read (default: the last one started)")
+
+    s = sub.add_parser("basket", parents=[common], formatter_class=R, help="prices, deals and ways for saved lists; starts the working list",
+                       description="""\
+basket NAME LINE=LIST:AMOUNT ...   (a bare LIST uses the list id as the line id)
+
+Returns today's shelf price, price per unit and deals for every saved code of each list in every
+store, the cheapest ways to reach each amount, and upkeep, and starts the working list NAME.
+
+AMOUNT (omitted: 1 kg of loose produce, or one pack):
+  N      a count: packs; for loose produce N x the weight estimate in products.json (unit_weights_g)
+  Nkg Ng a weight; Nl Nml a volume
+  Nu     items read from the name (bags, rolls, cans: "25 שקיקים", "4*160"); a pack whose name gives
+         no count is one item
+  large  the largest pack any store sells among the line's fitting products, the same amount in every
+         store, in items when any pack states its count, otherwise in kilos or litres
+
+OUTPUT: per line a header with the amount, then one row per code: code | name | size | one cell per
+store | tags. A cell: shelf price in NIS (/kg when sold by weight), price per kg, l, unit or m
+("unknown" when the source size is impossible), "(N items)" for a multipack, deal refs (SH1),
+U when unsure (shown, never counted). Then per store "ways": up to three cheapest ways to reach the
+amount from counted products, with the calculation (shelf packs, single-group deals as sets, a mix of
+products); for a count N, packs of the list's common size, and "other sizes" apart with their
+difference. Then upkeep: NEW (matches the list's words, on no list) and GONE (a listed code missing
+from its store). The footer lists the usable deals by ref, store notes for deals covering more than
+1,500 products, and the club and coupon deals not usable without --clubs / --coupons. The last line
+holds the counts. Deals with a condition group, or whose meaning is unclear, are listed, not computed.""")
+    s.add_argument("name", metavar="NAME")
+    s.add_argument("lines", nargs="+", metavar="LINE=LIST:AMOUNT")
+    s.add_argument("--clubs", nargs="+", action="extend", metavar="CHAIN:ID",
+                   help="clubs the user belongs to, with the chain (shufersal:1); the value may also be words a deal's text names. "
+                        "Chains: shufersal (SH and SO), tivtaam, ampm, ramilevy, carrefour")
+    s.add_argument("--coupons", action="store_true", help="count coupon deals as usable (only coupons the user confirmed)")
+    s.add_argument("--skip", nargs="+", action="extend", metavar="ID", help="leave these stores out of the basket and the working list")
+    s.add_argument("--store", nargs="+", action="extend", metavar="ID", help="only these stores (default: every store except Carrefour)")
+    s.add_argument("--json", action="store_true", help="the same content as JSON, with each cell's full deal ids")
+
+    s = sub.add_parser("search", parents=[common], formatter_class=R, help="every product whose name or description contains a word",
+                       description="Every product whose name or description contains ANY of the words, also inside a longer word\n"
+                                   "(case, Hebrew quote marks and repeated spaces ignored; no stemming: give the variants yourself).\n"
+                                   "--all: every word must appear; --not: none of these may appear. No limit, no ranking.\n"
+                                   "Each result carries every deal covering it and same_barcode: the same barcode in other stores.\n"
+                                   "With --line LINE --by me|helper the results are also written to the working list.")
+    s.add_argument("words", nargs="+", metavar="WORD")
+    s.add_argument("--all", action="store_true")
+    s.add_argument("--not", dest="not_", nargs="+", action="extend", metavar="WORD")
+    s.add_argument("--store", nargs="+", action="extend", metavar="ID", help=stores_help)
+    s.add_argument("--line")
+    s.add_argument("--by", choices=["me", "helper"])
+    s.add_argument("--basket", metavar="NAME")
+
+    s = sub.add_parser("barcode", parents=[common], help="every product with these barcodes",
+                       description="Every product with these barcodes (leading zeros ignored), with deals and same_barcode rows.")
+    s.add_argument("codes", nargs="+", metavar="CODE")
+    s.add_argument("--store", nargs="+", action="extend", metavar="ID", help=stores_help)
+
+    s = sub.add_parser("weighed", parents=[common], help="every product sold by weight in a store",
+                       description="Every product sold by weight in the store; prices are NIS per kilo.")
+    s.add_argument("--store", nargs="+", action="extend", metavar="ID", required=True, help=stores_help)
+
+    s = sub.add_parser("deals", parents=[common], help="a deal whole: all groups, all item rows",
+                       description="deals --id DEAL_ID --store ID: the deal whole (all groups, all item rows), each row with its\n"
+                                   "reward meaning, its quantity unit (kilos for products sold by weight) and the shelf price in that store.\n"
+                                   "Several --store values are allowed.", formatter_class=R)
+    s.add_argument("--id", nargs="+", action="extend", metavar="DEAL_ID", required=True)
+    s.add_argument("--store", nargs="+", action="extend", metavar="ID", required=True, help=stores_help)
+
+    s = sub.add_parser("clubs", parents=[common], help="every club id and name in today's deal files, per store",
+                       description="Every club id and club name in today's deal files, per store, with how many deals each has,\n"
+                                   "the --clubs value to use, and the club words found in deal texts (deals that name a club, card\n"
+                                   "or tier in their text are club deals whatever their club field says).", formatter_class=R)
+    s.add_argument("--store", nargs="+", action="extend", metavar="ID", help=stores_help)
+
+    s = sub.add_parser("list", parents=[common], formatter_class=R, help="the working list: start, add, show, mark, choose, check, total",
+                       description="The working list records and checks; it never decides. One list per basket, in the data folder.\n"
+                                   "List commands act on the last list started; --basket NAME picks another.\n"
+                                   "  list start NAME LINE=TEXT ...     a list for lines with no saved list (basket starts one too)\n"
+                                   "  list add LINE=TEXT ...            add lines to the current list\n"
+                                   "  list show LINE [--open] [--store ID]\n"
+                                   "  list mark LINE accept|reject|unsure (CODE[@STORE] ... | --match WORD | --rest) [--reason TEXT] [--show]\n"
+                                   "  list choose LINE STORE (CODE --qty N [--deal ID --cost X] | --missing [--offer CODE]) | --file FILE\n"
+                                   "  list check                        exit 0 only when nothing is open\n"
+                                   "  list total                        totals; refused while list check fails")
+    lsub = s.add_subparsers(dest="lcmd", metavar="SUBCOMMAND", required=True)
+    l1 = lsub.add_parser("start", parents=[common], help="start a list", description="Start a working list NAME with lines such as cottage='cottage 5%%'. Stores are those with prices in the last update, minus --skip.")
+    l1.add_argument("name", metavar="NAME")
+    l1.add_argument("lines", nargs="+", metavar="LINE=TEXT")
+    l1.add_argument("--skip", nargs="+", action="extend", metavar="ID")
+    l2 = lsub.add_parser("add", parents=[common], help="add lines", description="Add lines (a product with no saved list) to the current list.")
+    l2.add_argument("lines", nargs="+", metavar="LINE=TEXT")
+    l2.add_argument("--basket", metavar="NAME")
+    l3 = lsub.add_parser("show", parents=[common], help="show a line's products", formatter_class=R,
+                         description="A JSON header, then one row per product: OUTCOME (reason) [SHOW] | store code name | size |\n"
+                                     "shelf price (NIS, /kg when sold by weight) and price per unit | deal ids | who found it.\n"
+                                     "The helper's rows stay hidden until a --by me search exists for the line.")
+    l3.add_argument("line", metavar="LINE")
+    l3.add_argument("--open", action="store_true", help="only products without an outcome")
+    l3.add_argument("--store", nargs="+", action="extend", metavar="ID")
+    l3.add_argument("--basket", metavar="NAME")
+    l4 = lsub.add_parser("mark", parents=[common], help="record an outcome for products", formatter_class=R,
+                         description="Record an outcome for many products at once. CODE@STORE limits a code to one store.\n"
+                                     "--match: every product of the line whose name or description contains the word;\n"
+                                     "--rest: every product still without an outcome. reject needs --reason.\n"
+                                     "--show marks an unsure product to be shown to the user. accept also overrides an\n"
+                                     "unsure-by-tags product, when the user asked for it or their memory allows it.")
+    l4.add_argument("line", metavar="LINE")
+    l4.add_argument("outcome", choices=["accept", "reject", "unsure"])
+    l4.add_argument("codes", nargs="*", metavar="CODE[@STORE]")
+    l4.add_argument("--match", nargs="+", action="extend", metavar="WORD")
+    l4.add_argument("--rest", action="store_true")
+    l4.add_argument("--reason", nargs="+", metavar="TEXT")
+    l4.add_argument("--show", action="store_true")
+    l4.add_argument("--basket", metavar="NAME")
+    l5 = lsub.add_parser("choose", parents=[common], help="record a store's product for a line", formatter_class=R,
+                         description="Record the store's product for the line.\n"
+                                     "  --qty N   kilos for a product sold by weight, whole packs otherwise (1.5 packs is refused)\n"
+                                     "  no deal   cost = shelf price x quantity\n"
+                                     "  --deal ID --cost X   the deal must be attached to that product; X is your counted cost in NIS\n"
+                                     "  --missing [--offer CODE]   the store misses the line; the offer is shown, never counted\n"
+                                     "  --file FILE   many choices, one JSON object per line:\n"
+                                     '    {"line": "cottage", "store": "SH", "code": "729...", "qty": 2, "deal": "123", "cost": 10}\n'
+                                     '    {"line": "salmon", "store": "AM", "missing": true, "offer": "729..."}')
+    l5.add_argument("line", nargs="?", metavar="LINE")
+    l5.add_argument("store_pos", nargs="?", metavar="STORE")
+    l5.add_argument("code", nargs="?", metavar="CODE")
+    l5.add_argument("--qty", type=float)
+    l5.add_argument("--deal")
+    l5.add_argument("--cost", type=float)
+    l5.add_argument("--missing", action="store_true")
+    l5.add_argument("--offer", metavar="CODE")
+    l5.add_argument("--file", metavar="FILE")
+    l5.add_argument("--basket", metavar="NAME")
+    l6 = lsub.add_parser("check", parents=[common], formatter_class=R, help="exit 0 only when nothing is open",
+                         description="Exit 0 only when every product has an outcome, every line has a choice or --missing in every\n"
+                                     "store of the basket, every choice is accepted (an unsure choice fails until you accept it), every\n"
+                                     "deal used is attached, and every unsure product that costs less than the store's choice for the\n"
+                                     "same amount is marked --show. Otherwise lists each failure and exits 1.")
+    l6.add_argument("--basket", metavar="NAME")
+    l7 = lsub.add_parser("total", parents=[common], formatter_class=R, help="totals per store; refused while check fails",
+                         description="Per store (NIS): the sum of the recorded choices, delivery from stores.json, the total, the missing\n"
+                                     "lines, offers not counted, status, reasons, 'as of' time and whether the basket is below a known\n"
+                                     "minimum order. common_items: per store, the sum over only the lines no store misses.\n"
+                                     "without_delivery: the cheapest choice per line among stores with no delivery fee (a tie goes to a\n"
+                                     "store already in the walk), its total, each local store alone, and a ready 'Walking:' line.\n"
+                                     "Skipped and failed stores are left out and named once. Refused while list check fails.")
+    l7.add_argument("--basket", metavar="NAME")
+    return p
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    p = build_parser()
+    if not argv:
+        p.print_help()
+        sys.exit(2)
+    args = p.parse_args(argv)
+    if not args.cmd:
+        p.print_help()
+        sys.exit(2)
+    paths = Paths(args)
+    {"update": cmd_update, "status": cmd_status, "products": cmd_products, "basket": cmd_basket, "search": cmd_search,
+     "barcode": cmd_barcode, "weighed": cmd_weighed, "deals": cmd_deals, "clubs": cmd_clubs, "list": cmd_list}[args.cmd](args, paths)
+
+
+if __name__ == "__main__":
+    main()

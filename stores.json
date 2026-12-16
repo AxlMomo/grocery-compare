@@ -1,0 +1,259 @@
+{
+ "about": "Store sources, ids, delivery fees and the meaning tables the collector reads. Change values here, never in code. Delivery minimum orders are unverified (null). expected_products: a store more than 10% below it is PARTIAL (a first guess, to be set after a week of runs).",
+ "shufersal_cumulative_proven": false,
+ "stores": [
+  {
+   "id": "shufersal",
+   "name": "Shufersal (branch 11)",
+   "short": "SH",
+   "kind": "branch",
+   "chain_key": "shufersal",
+   "chain_id": "7290027600007",
+   "sub_chain": "001",
+   "store_id": "011",
+   "source": "shufersal",
+   "list_url": "https://prices.shufersal.co.il/FileObject/UpdateCategory?catID={cat}&storeId={store}",
+   "hosts": [
+    "prices.shufersal.co.il",
+    "pricesprodpublic.blob.core.windows.net"
+   ],
+   "lists_newest_only": true,
+   "delivery_fee": 0.0,
+   "delivery_fee_checked": "no delivery (a branch)",
+   "minimum_order": null,
+   "minimum_order_checked": "no delivery (a branch)",
+   "expected_products": 5600,
+   "expected_products_checked": "2026-12-15 files"
+  },
+  {
+   "id": "shufersal_online",
+   "name": "Shufersal Online",
+   "short": "SO",
+   "kind": "online",
+   "chain_key": "shufersal",
+   "chain_id": "7290027600007",
+   "sub_chain": "002",
+   "store_id": "413",
+   "source": "shufersal",
+   "list_url": "https://prices.shufersal.co.il/FileObject/UpdateCategory?catID={cat}&storeId={store}",
+   "hosts": [
+    "prices.shufersal.co.il",
+    "pricesprodpublic.blob.core.windows.net"
+   ],
+   "lists_newest_only": true,
+   "delivery_fee": 35.9,
+   "delivery_fee_checked": "2026-11 and 2026-12 (researched)",
+   "minimum_order": null,
+   "minimum_order_checked": null,
+   "expected_products": 15500,
+   "expected_products_checked": "2026-12-15 files"
+  },
+  {
+   "id": "tivtaam",
+   "name": "Tiv Taam (branch 73)",
+   "short": "TT",
+   "kind": "branch",
+   "chain_key": "tivtaam",
+   "chain_id": "7290873255550",
+   "sub_chain": "000",
+   "store_id": "073",
+   "source": "portal",
+   "portal": "https://url.publishedprices.co.il",
+   "hosts": [
+    "url.publishedprices.co.il"
+   ],
+   "user": "TivTaam",
+   "delivery_fee": 0.0,
+   "delivery_fee_checked": "no delivery (a branch)",
+   "minimum_order": null,
+   "minimum_order_checked": "no delivery (a branch)",
+   "expected_products": 4700,
+   "expected_products_checked": "2026-12-15 files"
+  },
+  {
+   "id": "ampm",
+   "name": "AM:PM (branch 578)",
+   "short": "AM",
+   "kind": "branch",
+   "chain_key": "ampm",
+   "chain_id": "7290492000005",
+   "sub_chain": "001",
+   "store_id": "578",
+   "source": "portal",
+   "portal": "https://url.publishedprices.co.il",
+   "hosts": [
+    "url.publishedprices.co.il"
+   ],
+   "user": "doralon",
+   "delivery_fee": 0.0,
+   "delivery_fee_checked": "no delivery (a branch)",
+   "minimum_order": null,
+   "minimum_order_checked": "no delivery (a branch)",
+   "expected_products": 4800,
+   "expected_products_checked": "2026-12-15 files"
+  },
+  {
+   "id": "ramilevy_online",
+   "name": "Rami Levy Online (store 39)",
+   "short": "RL",
+   "kind": "online",
+   "chain_key": "ramilevy",
+   "chain_id": "7290058140886",
+   "sub_chain": "001",
+   "store_id": "039",
+   "source": "portal",
+   "portal": "https://url.publishedprices.co.il",
+   "hosts": [
+    "url.publishedprices.co.il"
+   ],
+   "user": "RamiLevi",
+   "delivery_fee": 35.9,
+   "delivery_fee_checked": "2026-11 and 2026-12 (researched)",
+   "minimum_order": null,
+   "minimum_order_checked": null,
+   "expected_products": 15500,
+   "expected_products_checked": "2026-12-15 files"
+  },
+  {
+   "id": "carrefour",
+   "name": "Carrefour Online (store 471, optional)",
+   "short": "CF",
+   "kind": "online",
+   "chain_key": "carrefour",
+   "chain_id": "7290055700007",
+   "sub_chain": "001",
+   "store_id": "471",
+   "optional": true,
+   "source": "carrefour",
+   "list_url": "https://prices.carrefour.co.il",
+   "hosts": [
+    "prices.carrefour.co.il"
+   ],
+   "delivery_fee": 35.9,
+   "delivery_fee_checked": "2026-11 and 2026-12 (researched)",
+   "minimum_order": null,
+   "minimum_order_checked": null,
+   "expected_products": 9700,
+   "expected_products_checked": "2026-12-15 files"
+  }
+ ],
+ "reward_meaning": {
+  "_source": "BUILD-SPEC.md rule 7, seen in the 15 December 2026 files. A pair not listed is 'unknown', passes through and is counted (rule 14).",
+  "shufersal": {
+   "1": "this many for a total of this price",
+   "10": "this many for a total of this price",
+   "2": "percent off",
+   "3": "fixed unit price"
+  },
+  "tivtaam": {
+   "1": "this many for a total of this price",
+   "10": "this many for a total of this price",
+   "2": "percent off",
+   "3": "fixed unit price"
+  },
+  "ampm": {
+   "1": "this many for a total of this price",
+   "10": "this many for a total of this price",
+   "2": "percent off",
+   "3": "fixed unit price"
+  },
+  "ramilevy": {
+   "1": "price for the minimum quantity (minimum 1 = fixed unit price; '2 for 45' has price 45, unit price 22.50); unit price is per product",
+   "2": "percent off: price 0, rate only"
+  },
+  "carrefour": {}
+ },
+ "discount_type": {
+  "_source": "BUILD-SPEC.md gives no discount-type meanings, so every non-empty value is counted as unknown.",
+  "shufersal": {},
+  "tivtaam": {},
+  "ampm": {},
+  "ramilevy": {},
+  "carrefour": {}
+ },
+ "clubs": {
+  "_source": "Only club 0 (all customers, named so in the Shufersal and Tiv Taam files) is known; other club ids pass through and are counted.",
+  "shufersal": {
+   "0": "all customers"
+  },
+  "tivtaam": {
+   "0": "all customers"
+  },
+  "ampm": {
+   "0": "all customers"
+  },
+  "ramilevy": {
+   "0": "all customers"
+  },
+  "carrefour": {
+   "0": "all customers"
+  }
+ },
+ "units": {
+  "_source": "UnitQty words seen in the 15 Dec files. factor converts the file quantity to the basis.",
+  "גרם": {
+   "basis": "kg",
+   "factor": 0.001
+  },
+  "קילוגרם": {
+   "basis": "kg",
+   "factor": 1
+  },
+  "קילוגרמים": {
+   "basis": "kg",
+   "factor": 1
+  },
+  "ק\"ג": {
+   "basis": "kg",
+   "factor": 1
+  },
+  "מיליליטר": {
+   "basis": "l",
+   "factor": 0.001
+  },
+  "מ\"ל": {
+   "basis": "l",
+   "factor": 0.001
+  },
+  "מ'ל": {
+   "basis": "l",
+   "factor": 0.001
+  },
+  "ליטר": {
+   "basis": "l",
+   "factor": 1
+  },
+  "ליטרים": {
+   "basis": "l",
+   "factor": 1
+  },
+  "יחידות": {
+   "basis": "unit",
+   "factor": 1
+  },
+  "יח'": {
+   "basis": "unit",
+   "factor": 1
+  },
+  "יח": {
+   "basis": "unit",
+   "factor": 1
+  },
+  "יחידה": {
+   "basis": "unit",
+   "factor": 1
+  },
+  "מטרים": {
+   "basis": "m",
+   "factor": 1
+  },
+  "מטר": {
+   "basis": "m",
+   "factor": 1
+  },
+  "ס\"מ": {
+   "basis": "m",
+   "factor": 0.01
+  }
+ }
+}
