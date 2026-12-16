@@ -11,6 +11,8 @@
   "tags": "short caveats on an item, defined under 'tags'",
   "unsure_tags": "a list's tags that make an item unsure: shown, never counted, unless the user asked for it or their memory allows it. Change the decision here, in one line",
   "common_size": "the size the list's ordinary product is sold in (or 'by weight'); for a count with no size, ways rank packs of this size, and a cheaper pack of another size is shown beside them with both sizes",
+  "large": "how the amount 'large' is measured: 'items' (the most items in one pack any store sells), or 'kg' or 'l' (the biggest pack by weight or volume)",
+  "default_amount": "the amount when the user names none, for a list sold by weight (SKILL.md: 1 kg of a vegetable or fruit, 2 kg of potatoes, half a kilo of lemons or fish; 1 kg otherwise, stated)",
   "unit_weights_g": "one estimate per loose product, for a count turned into weight; every run uses the same",
   "other_matches": "codes that matched the words on the 'made' date and do not fit. Upkeep reports a match that is in neither items nor here as new"
  },
@@ -50,6 +52,38 @@
   "mix": {
    "mark": "K",
    "text": "ground meat labelled for kebab or hamburger: may hold lamb or added fat"
+  },
+  "mini": {
+   "mark": "I",
+   "text": "mini or bite-size pita (מיני, ביס): not a plain pita"
+  },
+  "spelt": {
+   "mark": "L",
+   "text": "spelt pita (כוסמין): not a plain pita"
+  },
+  "bag_xxl": {
+   "mark": "2X",
+   "text": "bag size XXL or bigger (ענק), from the name (letters, or the larger side in cm: up to 55 S, 69 M, 80 L, 95 XL)"
+  },
+  "bag_xl": {
+   "mark": "X",
+   "text": "bag size XL, from the name (letters, or the larger side in cm: up to 55 S, 69 M, 80 L, 95 XL)"
+  },
+  "bag_l": {
+   "mark": "Lg",
+   "text": "bag size L, from the name (letters, or the larger side in cm: up to 55 S, 69 M, 80 L, 95 XL)"
+  },
+  "bag_m": {
+   "mark": "Md",
+   "text": "bag size M, from the name (letters, or the larger side in cm: up to 55 S, 69 M, 80 L, 95 XL)"
+  },
+  "bag_s": {
+   "mark": "Sm",
+   "text": "bag size S, for a small bin, from the name (letters, or the larger side in cm: up to 55 S, 69 M, 80 L, 95 XL)"
+  },
+  "bag_size_unknown": {
+   "mark": "?S",
+   "text": "the name gives no bag size"
   }
  },
  "unit_weights_g": {
@@ -78,6 +112,7 @@
    "made": "2026-12-15",
    "words": ["חמא", "לורפק"],
    "common_size": "200 g",
+   "large": "kg",
    "items": [
     {"code": "3161911229199", "name": "חמאה רכה אלוויר 250 גרם", "size": "250 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ]},
     {"code": "3161911366429", "name": "חמאה צרפתית מלוחה רכה למריחה 250 גר'", "size": "250 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ramilevy_online" ]},
@@ -131,6 +166,7 @@
    "words": ["יוגורט", "יופלה", "אקטיביה", "ביו", "יוג", "מולר", "דנונה"],
    "not": ["קוביות", "תות", "רביולי", "משקה", "אפרסק", "בטעם", "סויה", "מעדן", "פירות", "יער", "וניל", "בננה", "עגבניות", "בולגרית", "עיזים", "כבשים", "שקדים", "קוקוס"],
    "common_size": "200 g",
+   "large": "kg",
    "items": [
     {"code": "5201704064243", "name": "יוגורט קוליוס יווני 500ג", "size": "500 g", "stores": [ "shufersal", "shufersal_online" ]},
     {"code": "5202082002162", "name": "GREEK YOGURT-יוגורט יווני 10% שומן 400 ג", "size": "400 g", "stores": [ "ampm" ]},
@@ -201,6 +237,7 @@
    "made": "2026-12-15",
    "words": ["שמנת", "חמוצה"],
    "common_size": "200 ml",
+   "large": "l",
    "items": [
     {"code": "4770237059411", "name": "שמנת 15% SMETANA שומן 350 גרם", "size": "350 g", "stores": [ "tivtaam" ]},
     {"code": "4823065727868", "name": "שמנת חמוצה טבעית 15% שומן 180גרם PRESIDE", "size": "180 g", "stores": [ "tivtaam" ]},
@@ -223,6 +260,7 @@
    "made": "2026-12-15",
    "words": ["פטה", "בולגרי", "ברינזה", "פטינה", "בולג"],
    "common_size": "250 g",
+   "large": "kg",
    "items": [
     {"code": "2511229", "name": "בולגרית מעודנת 16% במשקל", "size": "by weight", "stores": [ "tivtaam" ]},
     {"code": "2603535", "name": "בסגנון פטה רמי לוי", "size": "by weight", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
@@ -345,6 +383,7 @@
    "made": "2026-12-15",
    "words": ["טופו"],
    "common_size": "300 g",
+   "large": "kg",
    "items": [
     {"code": "7290003126958", "name": "טופו משק צוריאל 300 גרם", "size": "300 g", "stores": [ "ramilevy_online" ]},
     {"code": "7290003726110", "name": "טופו אורגני 300ג ויילר", "size": "300 g", "stores": [ "shufersal", "shufersal_online" ]},
@@ -378,6 +417,8 @@
    "made": "2026-12-15",
    "words": ["פסטרמ", "הודו"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "1kg",
    "items": [
     {"code": "365954", "name": "פסטרמה גחליםטירת צבי", "size": "by weight", "stores": [ "tivtaam" ]},
     {"code": "4051112", "name": "חזה הודו מעושן במשקל", "size": "by weight", "stores": [ "tivtaam" ]},
@@ -437,6 +478,7 @@
    "made": "2026-12-15",
    "words": ["אפונ"],
    "common_size": "800 g",
+   "large": "kg",
    "items": [
     {"code": "3017800078662", "name": "אפונה 400 גרם", "size": "400 g", "stores": [ "tivtaam" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
     {"code": "7290000103495", "name": "אפונת גינה בד\"צ 700 גרם", "size": "700 g", "stores": [ "shufersal_online" ]},
@@ -471,6 +513,7 @@
    "made": "2026-12-15",
    "words": ["לחם", "אחיד"],
    "common_size": "750 g",
+   "large": "kg",
    "items": [
     {"code": "2750451", "name": "לחם מחמצת טוסקני לבן", "size": "1 units", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
     {"code": "379623", "name": "לחם אחיד אנג'ל 750 גרם", "size": "750 g", "stores": [ "ramilevy_online" ]},
@@ -513,72 +556,74 @@
    "made": "2026-12-15",
    "words": ["פית"],
    "common_size": "10 items",
+   "large": "items",
    "items": [
     {"code": "1116487", "name": "מארז 10 פיתות אנג'ל", "size": "1 units", "stores": [ "ramilevy_online" ]},
     {"code": "6900", "name": "פיתה מאפית ביחידה בודדת", "size": "1 units", "stores": [ "ampm" ]},
-    {"code": "693493142854", "name": "עשיריה פיתות כוסמין קלות", "size": "500 g", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
+    {"code": "693493142854", "name": "עשיריה פיתות כוסמין קלות", "size": "500 g", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "spelt" ]},
     {"code": "724133609212", "name": "פיתות קריצה 8יח", "size": "840 g", "stores": [ "ramilevy_online" ]},
     {"code": "7290000085758", "name": "8 פיתות לה פרינה", "size": "8 units", "stores": [ "ampm" ]},
     {"code": "7290000481029", "name": "פיתות ביתי 10*100ג דגנית", "size": "1 kg", "stores": [ "shufersal_online" ]},
-    {"code": "7290000481043", "name": "10פיתות כוסמין700ג תנעמי", "size": "700 g", "stores": [ "shufersal", "shufersal_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
+    {"code": "7290000481043", "name": "10פיתות כוסמין700ג תנעמי", "size": "700 g", "stores": [ "shufersal", "shufersal_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "spelt" ]},
     {"code": "7290000497198", "name": "פיתות \"ברמן אסלי\" 10 יח", "size": "1 units", "stores": [ "ramilevy_online" ]},
     {"code": "7290000497204", "name": "פיתות קלאסיות5*100ג ברמן", "size": "500 g", "stores": [ "shufersal", "shufersal_online" ]},
     {"code": "7290001461860", "name": "מארז פיתות עשירייה", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290001598580", "name": "פיתות כוסמין 99 קלוריות 375 גרם", "size": "372 g", "stores": [ "shufersal_online", "ampm", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
-    {"code": "7290001598597", "name": "פיתה 99  כוסמין 100%", "size": "300 g", "stores": [ "ampm" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
-    {"code": "7290001598603", "name": "פיתות כוסמין קלות 6*62גר", "size": "372 g", "stores": [ "shufersal_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
-    {"code": "7290001598764", "name": "פיתות ביס כוסמין מלא 10יח רמילוי", "size": "480 g", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
-    {"code": "7290001598771", "name": "פיתה כוסמין 99 קל' 8 יח' רמי לוי", "size": "360 g", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
+    {"code": "7290001598580", "name": "פיתות כוסמין 99 קלוריות 375 גרם", "size": "372 g", "stores": [ "shufersal_online", "ampm", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "spelt" ]},
+    {"code": "7290001598597", "name": "פיתה 99  כוסמין 100%", "size": "300 g", "stores": [ "ampm" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "spelt" ]},
+    {"code": "7290001598603", "name": "פיתות כוסמין קלות 6*62גר", "size": "372 g", "stores": [ "shufersal_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "spelt" ]},
+    {"code": "7290001598764", "name": "פיתות ביס כוסמין מלא 10יח רמילוי", "size": "480 g", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "mini", "spelt" ]},
+    {"code": "7290001598771", "name": "פיתה כוסמין 99 קל' 8 יח' רמי לוי", "size": "360 g", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "spelt" ]},
     {"code": "7290002079156", "name": "פיתות 5*100 גרם דוידוביץ", "size": "500 g", "stores": [ "shufersal_online" ]},
     {"code": "7290003222018", "name": "פיתות מאפיית המכבים 11 יח'", "size": "1 units", "stores": [ "ramilevy_online" ]},
     {"code": "7290003222070", "name": "פיתה מכבים 13 יח", "size": "13 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290003222094", "name": "פיתה ביס 11 יחידות", "size": "550 g", "stores": [ "ramilevy_online" ]},
+    {"code": "7290003222094", "name": "פיתה ביס 11 יחידות", "size": "550 g", "stores": [ "ramilevy_online" ], "tags": [ "mini" ]},
     {"code": "7290003222780", "name": "פיתות מקמח מלא מאפיית המכבים 5 יחידות", "size": "5 g", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
-    {"code": "7290003222797", "name": "פיתה קמח כוסמין 10 יח", "size": "10 units", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
+    {"code": "7290003222797", "name": "פיתה קמח כוסמין 10 יח", "size": "10 units", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "spelt" ]},
     {"code": "7290004033057", "name": "מארז פיתות עננים רכות במיוחד מאפית ברמן 8 * 105 גרם", "size": "920 g", "stores": [ "shufersal", "shufersal_online", "ramilevy_online" ]},
-    {"code": "7290004685478", "name": "10פיתות כוסמין550לחםהארץ", "size": "550 g", "stores": [ "shufersal", "shufersal_online", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
+    {"code": "7290004685478", "name": "10פיתות כוסמין550לחםהארץ", "size": "550 g", "stores": [ "shufersal", "shufersal_online", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "spelt" ]},
     {"code": "7290006804907", "name": "פיתות אסלי פילסברי 1/5", "size": "500 g", "stores": [ "ampm" ]},
     {"code": "7290009398281", "name": "פיתות אסליות 100*10 גרם", "size": "1000 g", "stores": [ "shufersal_online" ]},
     {"code": "7290009398786", "name": "5 פיתות אסליות 500 גרם", "size": "500 g", "stores": [ "shufersal_online" ]},
     {"code": "7290009401790", "name": "פיתה קמח מלא מארז 5*100ג", "size": "500 g", "stores": [ "shufersal_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
     {"code": "7290010777044", "name": "פיתה קריצה ארטיזן 8 יחידות", "size": "1 units", "stores": [ "tivtaam", "ramilevy_online" ]},
     {"code": "7290010777099", "name": "פיתות מרקם מיוחד8 אקספרס", "size": "800 g", "stores": [ "shufersal_online" ]},
-    {"code": "7290010777297", "name": "12 פיתות ביס 600ג אקספרס", "size": "600 g", "stores": [ "shufersal_online" ]},
-    {"code": "7290010777358", "name": "פיתות כוסמין מלא שמינייה פיתה אקספרס", "size": "400 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
-    {"code": "7290010777471", "name": "פיתות מיני עננים עשירייה 50גר יח", "size": "1 units", "stores": [ "tivtaam", "ramilevy_online" ]},
+    {"code": "7290010777297", "name": "12 פיתות ביס 600ג אקספרס", "size": "600 g", "stores": [ "shufersal_online" ], "tags": [ "mini" ]},
+    {"code": "7290010777358", "name": "פיתות כוסמין מלא שמינייה פיתה אקספרס", "size": "400 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "mini", "spelt" ]},
+    {"code": "7290010777471", "name": "פיתות מיני עננים עשירייה 50גר יח", "size": "1 units", "stores": [ "tivtaam", "ramilevy_online" ], "tags": [ "mini" ]},
     {"code": "7290010777488", "name": "מארז פיתות 100% מחמצת קמח מלא 500 גרם", "size": "500 g", "stores": [ "shufersal_online", "tivtaam", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
     {"code": "7290010777501", "name": "פיתה פרו 21 560 גר", "size": "560 g", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
-    {"code": "7290010777525", "name": "פיתות כוסמין6*50ג אקספרס", "size": "300 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
+    {"code": "7290010777525", "name": "פיתות כוסמין6*50ג אקספרס", "size": "300 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "spelt" ]},
     {"code": "7290010777594", "name": "פיתה ריבועי עננים 8", "size": "1 units", "stores": [ "tivtaam" ]},
     {"code": "7290012244643", "name": "מארז פיתה תימנית5יח100*ג", "size": "1 units", "stores": [ "shufersal_online" ]},
     {"code": "7290014380219", "name": "פיתות מקמח לבן 10 * 100 גרם", "size": "1 kg", "stores": [ "ramilevy_online" ]},
     {"code": "7290014380981", "name": "מארז 11 פיתות רמי לוי", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290016867046", "name": "פיתות קלות כוסמין מתיקות מעודנת 6 יח", "size": "303 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
-    {"code": "7290016867282", "name": "פיתות כוסמין מלא 8 יח 404 גרם", "size": "404 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
-    {"code": "7290017746128", "name": "פיתה ביס לבן  50 גרם * 10", "size": "550 g", "stores": [ "shufersal_online", "ampm" ]},
-    {"code": "7290017746135", "name": "מיני פיתות כוסמין 10*500 גרם דוידוביץ", "size": "500 g", "stores": [ "ampm", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
-    {"code": "7290017947464", "name": "פיתות 100% כוסמין מלא מאפיית אנג'ל 8 * 50 גרם", "size": "440 g", "stores": [ "shufersal", "shufersal_online", "ampm", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
-    {"code": "7290018296127", "name": "פיתה כוסמין מלא מועש 408 גר", "size": "408 g", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
-    {"code": "7290018296288", "name": "פיתות שמינייה אגמי 800 גר", "size": "5 g", "stores": [ "ramilevy_online" ]},
-    {"code": "7290018296615", "name": "פיתה ביס כוסמין מלא 10יח", "size": "450 g", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
-    {"code": "7290018296813", "name": "פיתה קלה ביס 10 יח", "size": "450 g", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
-    {"code": "7290018500644", "name": "פיתות כוסמין לבן 400 גרם אנגל", "size": "440 g", "stores": [ "shufersal", "shufersal_online", "ampm", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
+    {"code": "7290016867046", "name": "פיתות קלות כוסמין מתיקות מעודנת 6 יח", "size": "303 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "spelt" ]},
+    {"code": "7290016867282", "name": "פיתות כוסמין מלא 8 יח 404 גרם", "size": "404 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "spelt" ]},
+    {"code": "7290017746128", "name": "פיתה ביס לבן  50 גרם * 10", "size": "550 g", "stores": [ "shufersal_online", "ampm" ], "tags": [ "mini" ]},
+    {"code": "7290017746135", "name": "מיני פיתות כוסמין 10*500 גרם דוידוביץ", "size": "500 g", "stores": [ "ampm", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "mini", "spelt" ]},
+    {"code": "7290017947464", "name": "פיתות 100% כוסמין מלא מאפיית אנג'ל 8 * 50 גרם", "size": "440 g", "stores": [ "shufersal", "shufersal_online", "ampm", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "spelt" ]},
+    {"code": "7290018296127", "name": "פיתה כוסמין מלא מועש 408 גר", "size": "408 g", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "spelt" ]},
+    {"code": "7290018296288", "name": "פיתות שמינייה אגמי 800 גר", "size": "5 g", "stores": [ "ramilevy_online" ], "tags": [ "mini" ]},
+    {"code": "7290018296615", "name": "פיתה ביס כוסמין מלא 10יח", "size": "450 g", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "mini", "spelt" ]},
+    {"code": "7290018296813", "name": "פיתה קלה ביס 10 יח", "size": "450 g", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "mini" ]},
+    {"code": "7290018500644", "name": "פיתות כוסמין לבן 400 גרם אנגל", "size": "440 g", "stores": [ "shufersal", "shufersal_online", "ampm", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "spelt" ]},
     {"code": "7290018527801", "name": "פיתה אקסטרה עשירייה", "size": "1000 g", "stores": [ "ramilevy_online" ]},
     {"code": "7290018540329", "name": "פיתה פיתה אנג'ל בלאדי מאפיית אנג'ל 8 * 110 גרם", "size": "880 g", "stores": [ "shufersal", "shufersal_online", "ampm", "ramilevy_online" ]},
-    {"code": "7290018581254", "name": "מיני פיתות כוסמין מלא8יח", "size": "376 g", "stores": [ "shufersal_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
-    {"code": "7290018581407", "name": "6פיתות גוניור כוסמין לבן", "size": "330 g", "stores": [ "shufersal_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
-    {"code": "7290020216311", "name": "פיתות פרו מדגן מלא שמינייה 500 גרם אנגל", "size": "500 g", "stores": [ "shufersal", "shufersal_online", "ampm", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
+    {"code": "7290018581254", "name": "מיני פיתות כוסמין מלא8יח", "size": "376 g", "stores": [ "shufersal_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "mini", "spelt" ]},
+    {"code": "7290018581407", "name": "6פיתות גוניור כוסמין לבן", "size": "330 g", "stores": [ "shufersal_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "spelt" ]},
+    {"code": "7290020216311", "name": "פיתות פרו מדגן מלא שמינייה 500 גרם אנגל", "size": "500 g", "stores": [ "shufersal", "shufersal_online", "ampm", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "mini" ]},
     {"code": "7290020216717", "name": "פיתות 10 יחידות אנג'ל 1 ק\"ג", "size": "1 kg", "stores": [ "shufersal_online", "ramilevy_online" ]},
     {"code": "7290020399199", "name": "זאת פיתה 8 יחי 880 גרם", "size": "880 g", "stores": [ "ampm" ]},
-    {"code": "7296073427315", "name": "פיתות כוסמין 8יח50* גרם", "size": "440 g", "stores": [ "shufersal", "shufersal_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
+    {"code": "7296073427315", "name": "פיתות כוסמין 8יח50* גרם", "size": "440 g", "stores": [ "shufersal", "shufersal_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "spelt" ]},
     {"code": "7296073515357", "name": "פיתות אסליות 5*100גרם", "size": "500 g", "stores": [ "shufersal_online" ]},
     {"code": "7296073564560", "name": "פיתות אסלי100*10ג שופרסל", "size": "1000 g", "stores": [ "shufersal", "shufersal_online" ]},
-    {"code": "7296073661931", "name": "מארז 10פיתות ביס שופרסל", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ]},
+    {"code": "7296073661931", "name": "מארז 10פיתות ביס שופרסל", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ], "tags": [ "mini" ]},
     {"code": "7296073708308", "name": "פיתות אסליות 5*100גרם", "size": "500 g", "stores": [ "shufersal_online" ]},
     {"code": "7296073708315", "name": "פיתות אסליות 10*100 גרם", "size": "1000 g", "stores": [ "shufersal_online" ]},
     {"code": "783495126058", "name": "פיתות נתי פיתה 10 יח", "size": "600 g", "stores": [ "ramilevy_online" ]}
    ],
-   "other_matches": ["606795076505", "6805362", "7290000289236", "7290000292007", "7290013269348", "7290013284662", "7290013310279", "7290016866148", "7290017232355", "7290017232508", "7290017894751", "7290017894782", "7290018071304", "7290018333020", "7290019611622", "7290019934080", "7290019939818", "7290019939849", "7290019939863", "7290019974109", "7290019974123", "7290020196873", "7290107944243", "7290108275568", "7290108278569", "7290108278576", "7290108278866", "7290108358056", "7290112193223", "7290113471139", "7290113471146", "7290113471153", "7290113471160", "7290113471177", "7290113471184", "7290113471238", "7290116051383", "7290116052717", "7290116052755", "7290116052854", "7290118074922", "7290119385836", "7296073021575", "7296073021582", "7296073362944", "7296073362951", "7296073362975", "7296073376224", "7296073661795", "7296073749196", "7296073752097", "7296073752110", "7296073754268", "7296073754275", "7296073754282", "7296073754299", "7296073754305", "7296073754312", "7296168131677", "7296168330049"]
+   "other_matches": ["606795076505", "6805362", "7290000289236", "7290000292007", "7290013269348", "7290013284662", "7290013310279", "7290016866148", "7290017232355", "7290017232508", "7290017894751", "7290017894782", "7290018071304", "7290018333020", "7290019611622", "7290019934080", "7290019939818", "7290019939849", "7290019939863", "7290019974109", "7290019974123", "7290020196873", "7290107944243", "7290108275568", "7290108278569", "7290108278576", "7290108278866", "7290108358056", "7290112193223", "7290113471139", "7290113471146", "7290113471153", "7290113471160", "7290113471177", "7290113471184", "7290113471238", "7290116051383", "7290116052717", "7290116052755", "7290116052854", "7290118074922", "7290119385836", "7296073021575", "7296073021582", "7296073362944", "7296073362951", "7296073362975", "7296073376224", "7296073661795", "7296073749196", "7296073752097", "7296073752110", "7296073754268", "7296073754275", "7296073754282", "7296073754299", "7296073754305", "7296073754312", "7296168131677", "7296168330049"],
+   "unsure_tags": ["mini", "spelt"]
   },
   "garlic": {
    "name": "שום",
@@ -589,6 +634,7 @@
    "words": ["שום"],
    "not": ["שומשום", "בישום", "שומן", "כתוש", "גבישי", "רוטב", "ממרח", "מגבונ", "בייגל", "קרקר", "שניצל", "פניני", "טחינה", "שמנת", "גבינ", "אבקת", "מיובש", "מטוגן", "שמן", "רשום", "תבלין"],
    "common_size": "1 units",
+   "large": "items",
    "items": [
     {"code": "43265", "name": "שום ארוז שקיל", "size": "by weight", "stores": [ "ampm" ]},
     {"code": "612", "name": "שום טרי", "size": "by weight", "stores": [ "ramilevy_online" ]},
@@ -633,6 +679,7 @@
    "made": "2026-12-15",
    "words": ["פטרוזיל", "פטרוזל"],
    "common_size": "1 units",
+   "large": "items",
    "items": [
     {"code": "125", "name": "פטרוזיליה (בתפזורת)", "size": "1 units", "stores": [ "ramilevy_online" ]},
     {"code": "7290000000985", "name": "פטרוזיליה כשר (ק)", "size": "1 units", "stores": [ "shufersal_online" ]},
@@ -667,6 +714,8 @@
    "made": "2026-12-15",
    "words": ["בטט"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "1kg",
    "items": [
     {"code": "138", "name": "בטטה", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "4412319", "name": "בטטה", "size": "by weight", "stores": [ "tivtaam" ]},
@@ -689,6 +738,8 @@
    "made": "2026-12-15",
    "words": ["צהוב", "עמק", "גאודה", "גוש חלב", "נעם", "נועם", "28%"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "1kg",
    "items": [
     {"code": "1258255", "name": "משולש גאודה", "size": "by weight", "stores": [ "ramilevy_online" ], "doubt": "gouda triangle, fat not stated", "unsure": true},
     {"code": "5079658", "name": "גבינת נעם 28% שומן", "size": "by weight", "stores": [ "ramilevy_online" ]},
@@ -751,6 +802,7 @@
    "words": ["גבינה לבנה", "גבינת לבנה", "ג.לבנה", "גב.לבנה", "לבנה 5", "גבינה רכה", "לבנה", "5%"],
    "with": ["גב", "לבנה"],
    "common_size": "500 g",
+   "large": "kg",
    "items": [
     {"code": "7290000047546", "name": "כנען גבינה לבנה תנובה 5% שומן 500 גרם", "size": "500 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ]},
     {"code": "7290000047621", "name": "גבינה לבנה תנובה 5% שומן 250 גרם עד\"ח", "size": "250 g", "stores": [ "tivtaam", "ramilevy_online" ]},
@@ -779,12 +831,10 @@
    "source": "tests/first-12.json",
    "made": "2026-12-15",
    "words": ["סלמון", "סלומון", "8457", "אלתית"],
-   "unsure_tags": [
-    "frozen",
-    "thawed",
-    "bone"
-   ],
+   "unsure_tags": ["frozen", "thawed", "bone"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "0.5kg",
    "items": [
     {"code": "1132821", "name": "פילה אלתית קוהו", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "1206843", "name": "מנות סלמון פרמיום", "size": "by weight", "stores": [ "ramilevy_online" ]},
@@ -852,12 +902,10 @@
    "source": "tests/first-12.json",
    "made": "2026-12-15",
    "words": ["פרגי", "ירך עוף", "ירכיים", "כרע מפורק", "כרעיים מפורק", "כרע עוף מפורק"],
-   "unsure_tags": [
-    "frozen",
-    "thawed",
-    "bone"
-   ],
+   "unsure_tags": ["frozen", "thawed", "bone"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "1kg",
    "items": [
     {"code": "1001950", "name": "פרגיות טרי ארוז כשר", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "2610793", "name": "כרע מפורק עוף טרי ארוז חת\"ס", "size": "by weight", "stores": [ "ramilevy_online" ], "doubt": "boneless whole leg", "unsure": true},
@@ -898,6 +946,8 @@
    "made": "2026-12-15",
    "words": ["בצל"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "1kg",
    "items": [
     {"code": "108", "name": "בצל יבש", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "289", "name": "בצל אדום", "size": "by weight", "stores": [ "ramilevy_online" ]},
@@ -930,6 +980,8 @@
    "made": "2026-12-15",
    "words": ["בננ"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "1kg",
    "items": [
     {"code": "134", "name": "בננה", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "4412616", "name": "בננות", "size": "by weight", "stores": [ "tivtaam" ]},
@@ -949,6 +1001,7 @@
    "made": "2026-12-15",
    "words": ["חומוס", "מסבחה", "מסבחה"],
    "common_size": "400 g",
+   "large": "kg",
    "items": [
     {"code": "7290000467153", "name": "מלך החומוס סמיר הגדול 400 גרם צבר", "size": "400 g", "stores": [ "shufersal", "shufersal_online", "ramilevy_online" ]},
     {"code": "7290000467320", "name": "חומוס אבו מרוואן מלך החומוס 400 גרם", "size": "400 g", "stores": [ "shufersal", "shufersal_online", "ampm", "ramilevy_online" ]},
@@ -1030,6 +1083,7 @@
    "made": "2026-12-15",
    "words": ["ספגט", "ספאגטי", "spaghetti", "בוקאטיני", "בוקטיני"],
    "common_size": "500 g",
+   "large": "kg",
    "items": [
     {"code": "4018722344681", "name": "ספגטי כוסמין אורגניות", "size": "500 g", "stores": [ "ramilevy_online" ], "doubt": "spelt", "unsure": true},
     {"code": "4018722344698", "name": "ספגטי כוסמין מלא אורגני 500 גרם", "size": "500 g", "stores": [ "tivtaam", "ampm" ], "doubt": "spelt", "unsure": true},
@@ -1083,6 +1137,7 @@
    "words": ["קפה שחור", "קפה טורקי", "טורקי", "קפה עם הל", "קפה טחון", "קפה ממותג", "קפה"],
    "not": ["נמס", "קפסול", "משקה", "פולי", "אייס", "גולד", "בכוס", "אספרסו", "לקפה", "בטעם קפה", "מכונת"],
    "common_size": "100 g",
+   "large": "kg",
    "items": [
     {"code": "7290000176062", "name": "עלית טורקי שקית 100ג/1שק'/100גר'", "size": "100 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm" ]},
     {"code": "7290000176079", "name": "עלית טורקי עם הל 00/1שק'/100גר'", "size": "100 g", "stores": [ "shufersal", "shufersal_online", "ampm", "ramilevy_online" ]},
@@ -1141,6 +1196,7 @@
    "made": "2026-12-15",
    "words": ["טחינ", "טחינה"],
    "common_size": "500 g",
+   "large": "kg",
    "items": [
     {"code": "7290000112220", "name": "טחינה גולמית שומשום טהור בארכה 500 גרם", "size": "500 g", "stores": [ "tivtaam", "ampm", "ramilevy_online" ]},
     {"code": "7290000112237", "name": "טחינה גולמית שומשום טהור בארכה 1 ק\"ג", "size": "1 kg", "stores": [ "ramilevy_online" ]},
@@ -1191,6 +1247,7 @@
    "made": "2026-12-15",
    "words": ["כלים", "פיירי", "פלמוליב"],
    "common_size": "750 ml",
+   "large": "l",
    "items": [
     {"code": "4084500088917", "name": "נוזל כלים פיירי לימון 650 מ\"ל", "size": "650 ml", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ramilevy_online" ]},
     {"code": "4084500853553", "name": "נ.כלים אורגינל650מ פיירי", "size": "650 ml", "stores": [ "shufersal", "shufersal_online" ]},
@@ -1269,6 +1326,8 @@
    "words": ["לימון"],
    "not": ["תה", "מיץ", "סבון", "נוזל", "בטעם", "בניחוח", "לימונענע", "לימונדה", "מנקה", "מרכך", "טעם", "משקה", "גלידה", "מגבונ", "כלים", "אבקת", "עוגה", "ופל", "סוכרי", "מים", "ספריי", "ליקר", "מי לימון", "לימונית"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "0.5kg",
    "items": [
     {"code": "117", "name": "לימון", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "4412586", "name": "לימון", "size": "by weight", "stores": [ "tivtaam" ]},
@@ -1288,6 +1347,8 @@
    "made": "2026-12-15",
    "words": ["אבוקדו"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "1kg",
    "items": [
     {"code": "135", "name": "אבוקדו", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "153", "name": "מארז אבוקדו ברשת", "size": "by weight", "stores": [ "ramilevy_online" ]},
@@ -1314,6 +1375,8 @@
    "made": "2026-12-15",
    "words": ["תפוז"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "1kg",
    "items": [
     {"code": "122", "name": "תפוז", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "230", "name": "תפוז ברשת", "size": "by weight", "stores": [ "ramilevy_online" ]},
@@ -1337,6 +1400,7 @@
    "made": "2026-12-15",
    "words": ["כביס", "אריאל", "פרסיל", "ביומט", "טייד", "ג'ל כביסה", "ג'ל לכביסה", "גל לכ", "מקסימה", "קולון"],
    "common_size": "2 l",
+   "large": "l",
    "items": [
     {"code": "7290000125251", "name": "בדין שמפו לכביסה עדינה 2 ליטרAL", "size": "2 l", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
     {"code": "7290000149905", "name": "נקה טקסטיל שמפו נוזלי לאריגים עדינים, 1 ליטר", "size": "1 l", "stores": [ "shufersal", "ampm", "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
@@ -1445,6 +1509,7 @@
    "made": "2026-12-15",
    "words": ["מרכך", "בדין", "סנו מקסימה", "מ.כביסה", "מקסימה", "דובי"],
    "common_size": "1 l",
+   "large": "l",
    "items": [
     {"code": "4013162036196", "name": "מרכך כ.דובי מפנק לבן 1ל", "size": "1000 ml", "stores": [ "shufersal", "shufersal_online" ]},
     {"code": "4013162036219", "name": "מ.כביסה דובי מפנק ירוק1ל", "size": "1000 ml", "stores": [ "shufersal", "shufersal_online" ]},
@@ -1584,6 +1649,7 @@
    "made": "2026-12-15",
    "words": ["אקונומיק", "כלור", "גאוול", "ג'אוול", "גאול", "נומיקה"],
    "common_size": "4 l",
+   "large": "l",
    "items": [
     {"code": "7290000288017", "name": "אקונומיקה בריח לימון סנו ז'אוול 1 ליטר", "size": "1 l", "stores": [ "tivtaam", "ampm", "ramilevy_online" ]},
     {"code": "7290000288024", "name": "אקונומיקה בריח לימון סנו ז'אוול 4 ליטר", "size": "4 l", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ]},
@@ -1628,80 +1694,81 @@
    "made": "2026-12-15",
    "words": ["אשפה", "זבל", "אשפתון", "אשפתון"],
    "common_size": "50 items",
+   "large": "items",
    "items": [
-    {"code": "7290000189536", "name": "שקיות אשפהעם שרוך 65*52 ניקול 40 יחידות", "size": "40 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290000189550", "name": "שקיות אשפה מתכלות עם שרוך 78*90 ניקול 20 יחידות", "size": "20 units", "stores": [ "tivtaam", "ampm", "ramilevy_online" ]},
-    {"code": "7290000189871", "name": "שקיות אשפה עם שרוך 52*64 ניקול 55 יחידות", "size": "55 units", "stores": [ "tivtaam", "ampm", "ramilevy_online" ]},
-    {"code": "7290000196763", "name": "שקיות אשפה השקית החזקה ניקול 40 יח", "size": "40 units", "stores": [ "ampm", "ramilevy_online" ]},
-    {"code": "7290000197654", "name": "אשפתון ניקול ענק 50", "size": "1 units", "stores": [ "tivtaam" ]},
-    {"code": "7290000289472", "name": "סנו סושי שקיות אשפה - 50 יחידות", "size": "50 units", "stores": [ "ampm", "ramilevy_online" ]},
-    {"code": "7290000295404", "name": "סנו סושי שקיות אשפה כחולות 54*65 - 60 יחידות", "size": "60 units", "stores": [ "tivtaam", "ampm", "ramilevy_online" ]},
-    {"code": "7290001713242", "name": "שקיות אשפה עם ידיות 90\\75עלמה", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290001713464", "name": "שקיות אשפה 100 יח 62\\52 שרוך עלמה", "size": "1.25 l", "stores": [ "ramilevy_online" ]},
-    {"code": "7290005033087", "name": "שקיות אשפה עם ידית 50*70 משי", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290005033100", "name": "שקיות אשפה ביג חזקות ללא תלישה", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290005033209", "name": "שקיות אשפה קרם עם ידית 40יח 90*75", "size": "40 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290005033230", "name": "שקיות אשפה 75*90 50 יחידות", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290005033247", "name": "שקית אשפה 55*70 על ידית", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290005033582", "name": "שקיות אשפה אפור ידית 90*75 משי 25 יח", "size": "25 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290005033599", "name": "שקיות אשפה קומפקט 90*75 משי 40 יח", "size": "40 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290016197839", "name": "השקית החזקה XL ניקול 20 יח", "size": "1 units", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ramilevy_online" ]},
-    {"code": "7290016197877", "name": "שקיות אשפה 45 יח M ניקול", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290019750550", "name": "עלמה שקיות אשפה 90*75 שטוח נשלף אחת אחת", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290107280129", "name": "סנו סושי 20 שקיות אשפה XXL", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290108271416", "name": "שקיות אשפה 52/65 עם שרוך רמי לוי", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290108271423", "name": "שקיות אשפה 52/65 עם שרוך רמי לוי 100 יח", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290108271430", "name": "שקיות אשפה עם שרוך 2*10 רמי לוי", "size": "20 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290108271447", "name": "שקית אשפה 90*75 גליל רמי לוי", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290108271485", "name": "שקיות גופייה 75/90 רמי לוי 25 יח", "size": "25 units", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
-    {"code": "7290108277555", "name": "שקיות אשפה 90*75 רמי לוי", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290108277579", "name": "שקיות אשפה 50*50 רמי לוי", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290108350128", "name": "סנו סושי 40 שקיות אשפה חזקות במיוחד", "size": "40 units", "stores": [ "tivtaam", "ampm", "ramilevy_online" ]},
-    {"code": "7290108350210", "name": "סנו סושי שקיות אשפה 30 יח XL", "size": "1 units", "stores": [ "tivtaam", "ampm" ]},
-    {"code": "7290108352801", "name": "שקיות אשפה לפחים קטנים100 יחי S סנו סושי", "size": "1 units", "stores": [ "tivtaam", "ampm", "ramilevy_online" ]},
-    {"code": "7290108358896", "name": "שקיות אשפה גדולות סנו סושי 20 יחידות", "size": "1 units", "stores": [ "tivtaam", "ramilevy_online" ]},
-    {"code": "7290108359046", "name": "שקיות אשפה חזקות במיוחד 30 יח", "size": "1 units", "stores": [ "tivtaam", "ramilevy_online" ]},
-    {"code": "7290111095818", "name": "קוויק שקיות אשפה L עם שרוך 40 יח", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290111344527", "name": "זוג שקיות אשפה ניקול שחורות XXL 10 יח", "size": "1 units", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ramilevy_online" ]},
-    {"code": "7290111344572", "name": "ניקול שקיות אשפה גדולות ידיות", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290111346439", "name": "שקיות אשפה ניקול 30 יח", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290111348136", "name": "ניקול אשפתון שחור ידיות 50יחי L ניקול", "size": "50 units", "stores": [ "ampm" ]},
-    {"code": "7290112199553", "name": "זוג שקיות אשפה M", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290115640526", "name": "שקיות אשפה 75/90", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290118661917", "name": "שקיות אשפה נשלפות עם ידית 77/90", "size": "20 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290119500123", "name": "Lגלילונית שקיות אשפה חזקות במיוחד60 יח", "size": "60 units", "stores": [ "ampm", "ramilevy_online" ]},
-    {"code": "7290119500178", "name": "גלילונית שקיות אשפה 90*75 50יח", "size": "50 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290119500222", "name": "גלילונית שקיות אשפה 78X90", "size": "20 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290119500277", "name": "גלילונית שקיות אשפה 90*75 עם ידית", "size": "25 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290119500321", "name": "גלילונית שקיות אשפה לפחים קטנים 100 יח", "size": "100 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290120125568", "name": "שקיות אשפה ענקיות 100/110 ס\"מ XXXXXL שחור (15 יח') רמי לוי", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290121043687", "name": "שקיות אשפה שרוך 86*76 ס\"מ ענקיות נשלפות (50יח) - שחור", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7290121043694", "name": "שקיות אשפה שרוך 71*61 ס\"מ גדולות נשלפות (90יח) - לבן", "size": "1 units", "stores": [ "ramilevy_online" ]},
-    {"code": "7296073722274", "name": "ש.אשפה לפח קטן 4*20 VIVI", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ]},
-    {"code": "7296073731719", "name": "שקיות אשפהSריחניותLU 50", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ]},
-    {"code": "7296073731726", "name": "50שקיות אשפהXXL LU", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ]},
-    {"code": "7296073731733", "name": "25שקיות אשפהXXL+ידית LU", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ]},
-    {"code": "7296073731740", "name": "20שקיות אשפהXXL+ידיות LU", "size": "1 units", "stores": [ "shufersal_online" ]},
-    {"code": "7296073731757", "name": "שקיות אשפהL+שרוך30י LU", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ]},
-    {"code": "7296073731764", "name": "ש.אשפהL ריחני+שרוך40 LU", "size": "1 units", "stores": [ "shufersal_online" ]},
-    {"code": "7296073731771", "name": "ש.אשפהXL ריחניות2*15 LU", "size": "1 units", "stores": [ "shufersal_online" ]},
-    {"code": "7296073731788", "name": "ש.אשפהXXL+שרוך2*10י LU", "size": "1 units", "stores": [ "shufersal_online" ]},
-    {"code": "7296073731795", "name": "שקיות אשפהL+שרוך60 LU", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ]},
-    {"code": "7296073731801", "name": "שקיות אשפה L+שרוךLU 55", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ]},
-    {"code": "7296073731818", "name": "שקיות אשפהXXL+שרוך20י LU", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ]},
-    {"code": "7296073731825", "name": "שקיות אשפה L+שרוך100 LU", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ]},
-    {"code": "7296073750604", "name": "שקיות אשפהSריחני50 XPO", "size": "1 units", "stores": [ "shufersal_online" ]},
-    {"code": "7296073750611", "name": "50שקיות XXL אשפה XPO", "size": "1 units", "stores": [ "shufersal_online" ]},
-    {"code": "7296073750628", "name": "25שקיות אשפהXXL+ידית XPO", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ]},
-    {"code": "7296073750635", "name": "20שקיות אשפהXXL+ידית XPO", "size": "1 units", "stores": [ "shufersal_online" ]},
-    {"code": "7296073750642", "name": "שקיות אשפהL+שרוך30י XPO", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ]},
-    {"code": "7296073750659", "name": "ש.אשפהL ריחני+שרוךXPO 40", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ]},
-    {"code": "7296073750666", "name": "ש.אשפהXL ריחניותXPO 2*15", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ]},
-    {"code": "7296073750673", "name": "ש.אשפהXXL+שרוך2*10 XPO", "size": "1 units", "stores": [ "shufersal_online" ]},
-    {"code": "7296073750680", "name": "שקיות אשפהL+שרוך60 XPO", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ]},
-    {"code": "7296073750697", "name": "שקיות אשפה L+שרוךXPO 55", "size": "1 units", "stores": [ "shufersal_online" ]},
-    {"code": "7296073750703", "name": "שקיות אשפהXXL+שרוך20 XPO", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ]},
-    {"code": "7296073750710", "name": "שקיות אשפה L+שרוך100 XPO", "size": "1 units", "stores": [ "shufersal_online" ]}
+    {"code": "7290000189536", "name": "שקיות אשפהעם שרוך 65*52 ניקול 40 יחידות", "size": "40 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_m" ]},
+    {"code": "7290000189550", "name": "שקיות אשפה מתכלות עם שרוך 78*90 ניקול 20 יחידות", "size": "20 units", "stores": [ "tivtaam", "ampm", "ramilevy_online" ], "tags": [ "bag_xl" ]},
+    {"code": "7290000189871", "name": "שקיות אשפה עם שרוך 52*64 ניקול 55 יחידות", "size": "55 units", "stores": [ "tivtaam", "ampm", "ramilevy_online" ], "tags": [ "bag_m" ]},
+    {"code": "7290000196763", "name": "שקיות אשפה השקית החזקה ניקול 40 יח", "size": "40 units", "stores": [ "ampm", "ramilevy_online" ], "tags": [ "bag_size_unknown" ]},
+    {"code": "7290000197654", "name": "אשפתון ניקול ענק 50", "size": "1 units", "stores": [ "tivtaam" ], "tags": [ "bag_xxl" ]},
+    {"code": "7290000289472", "name": "סנו סושי שקיות אשפה - 50 יחידות", "size": "50 units", "stores": [ "ampm", "ramilevy_online" ], "tags": [ "bag_size_unknown" ]},
+    {"code": "7290000295404", "name": "סנו סושי שקיות אשפה כחולות 54*65 - 60 יחידות", "size": "60 units", "stores": [ "tivtaam", "ampm", "ramilevy_online" ], "tags": [ "bag_m" ]},
+    {"code": "7290001713242", "name": "שקיות אשפה עם ידיות 90\\75עלמה", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_xl" ]},
+    {"code": "7290001713464", "name": "שקיות אשפה 100 יח 62\\52 שרוך עלמה", "size": "1.25 l", "stores": [ "ramilevy_online" ], "tags": [ "bag_m" ]},
+    {"code": "7290005033087", "name": "שקיות אשפה עם ידית 50*70 משי", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_l" ]},
+    {"code": "7290005033100", "name": "שקיות אשפה ביג חזקות ללא תלישה", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_size_unknown" ]},
+    {"code": "7290005033209", "name": "שקיות אשפה קרם עם ידית 40יח 90*75", "size": "40 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_xl" ]},
+    {"code": "7290005033230", "name": "שקיות אשפה 75*90 50 יחידות", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_xl" ]},
+    {"code": "7290005033247", "name": "שקית אשפה 55*70 על ידית", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_l" ]},
+    {"code": "7290005033582", "name": "שקיות אשפה אפור ידית 90*75 משי 25 יח", "size": "25 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_xl" ]},
+    {"code": "7290005033599", "name": "שקיות אשפה קומפקט 90*75 משי 40 יח", "size": "40 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_xl" ]},
+    {"code": "7290016197839", "name": "השקית החזקה XL ניקול 20 יח", "size": "1 units", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ramilevy_online" ], "tags": [ "bag_xl" ]},
+    {"code": "7290016197877", "name": "שקיות אשפה 45 יח M ניקול", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_m" ]},
+    {"code": "7290019750550", "name": "עלמה שקיות אשפה 90*75 שטוח נשלף אחת אחת", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_xl" ]},
+    {"code": "7290107280129", "name": "סנו סושי 20 שקיות אשפה XXL", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_xxl" ]},
+    {"code": "7290108271416", "name": "שקיות אשפה 52/65 עם שרוך רמי לוי", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_m" ]},
+    {"code": "7290108271423", "name": "שקיות אשפה 52/65 עם שרוך רמי לוי 100 יח", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_m" ]},
+    {"code": "7290108271430", "name": "שקיות אשפה עם שרוך 2*10 רמי לוי", "size": "20 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_size_unknown" ]},
+    {"code": "7290108271447", "name": "שקית אשפה 90*75 גליל רמי לוי", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_xl" ]},
+    {"code": "7290108271485", "name": "שקיות גופייה 75/90 רמי לוי 25 יח", "size": "25 units", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true, "tags": [ "bag_xl" ]},
+    {"code": "7290108277555", "name": "שקיות אשפה 90*75 רמי לוי", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_xl" ]},
+    {"code": "7290108277579", "name": "שקיות אשפה 50*50 רמי לוי", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_s" ]},
+    {"code": "7290108350128", "name": "סנו סושי 40 שקיות אשפה חזקות במיוחד", "size": "40 units", "stores": [ "tivtaam", "ampm", "ramilevy_online" ], "tags": [ "bag_size_unknown" ]},
+    {"code": "7290108350210", "name": "סנו סושי שקיות אשפה 30 יח XL", "size": "1 units", "stores": [ "tivtaam", "ampm" ], "tags": [ "bag_xl" ]},
+    {"code": "7290108352801", "name": "שקיות אשפה לפחים קטנים100 יחי S סנו סושי", "size": "1 units", "stores": [ "tivtaam", "ampm", "ramilevy_online" ], "tags": [ "bag_s" ]},
+    {"code": "7290108358896", "name": "שקיות אשפה גדולות סנו סושי 20 יחידות", "size": "1 units", "stores": [ "tivtaam", "ramilevy_online" ], "tags": [ "bag_size_unknown" ]},
+    {"code": "7290108359046", "name": "שקיות אשפה חזקות במיוחד 30 יח", "size": "1 units", "stores": [ "tivtaam", "ramilevy_online" ], "tags": [ "bag_size_unknown" ]},
+    {"code": "7290111095818", "name": "קוויק שקיות אשפה L עם שרוך 40 יח", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_l" ]},
+    {"code": "7290111344527", "name": "זוג שקיות אשפה ניקול שחורות XXL 10 יח", "size": "1 units", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ramilevy_online" ], "tags": [ "bag_xxl" ]},
+    {"code": "7290111344572", "name": "ניקול שקיות אשפה גדולות ידיות", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_size_unknown" ]},
+    {"code": "7290111346439", "name": "שקיות אשפה ניקול 30 יח", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_size_unknown" ]},
+    {"code": "7290111348136", "name": "ניקול אשפתון שחור ידיות 50יחי L ניקול", "size": "50 units", "stores": [ "ampm" ], "tags": [ "bag_l" ]},
+    {"code": "7290112199553", "name": "זוג שקיות אשפה M", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_m" ]},
+    {"code": "7290115640526", "name": "שקיות אשפה 75/90", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_xl" ]},
+    {"code": "7290118661917", "name": "שקיות אשפה נשלפות עם ידית 77/90", "size": "20 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_xl" ]},
+    {"code": "7290119500123", "name": "Lגלילונית שקיות אשפה חזקות במיוחד60 יח", "size": "60 units", "stores": [ "ampm", "ramilevy_online" ], "tags": [ "bag_l" ]},
+    {"code": "7290119500178", "name": "גלילונית שקיות אשפה 90*75 50יח", "size": "50 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_xl" ]},
+    {"code": "7290119500222", "name": "גלילונית שקיות אשפה 78X90", "size": "20 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_xl" ]},
+    {"code": "7290119500277", "name": "גלילונית שקיות אשפה 90*75 עם ידית", "size": "25 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_xl" ]},
+    {"code": "7290119500321", "name": "גלילונית שקיות אשפה לפחים קטנים 100 יח", "size": "100 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_s" ]},
+    {"code": "7290120125568", "name": "שקיות אשפה ענקיות 100/110 ס\"מ XXXXXL שחור (15 יח') רמי לוי", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_xxl" ]},
+    {"code": "7290121043687", "name": "שקיות אשפה שרוך 86*76 ס\"מ ענקיות נשלפות (50יח) - שחור", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_xxl" ]},
+    {"code": "7290121043694", "name": "שקיות אשפה שרוך 71*61 ס\"מ גדולות נשלפות (90יח) - לבן", "size": "1 units", "stores": [ "ramilevy_online" ], "tags": [ "bag_l" ]},
+    {"code": "7296073722274", "name": "ש.אשפה לפח קטן 4*20 VIVI", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ], "tags": [ "bag_s" ]},
+    {"code": "7296073731719", "name": "שקיות אשפהSריחניותLU 50", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ], "tags": [ "bag_s" ]},
+    {"code": "7296073731726", "name": "50שקיות אשפהXXL LU", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ], "tags": [ "bag_xxl" ]},
+    {"code": "7296073731733", "name": "25שקיות אשפהXXL+ידית LU", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ], "tags": [ "bag_xxl" ]},
+    {"code": "7296073731740", "name": "20שקיות אשפהXXL+ידיות LU", "size": "1 units", "stores": [ "shufersal_online" ], "tags": [ "bag_xxl" ]},
+    {"code": "7296073731757", "name": "שקיות אשפהL+שרוך30י LU", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ], "tags": [ "bag_l" ]},
+    {"code": "7296073731764", "name": "ש.אשפהL ריחני+שרוך40 LU", "size": "1 units", "stores": [ "shufersal_online" ], "tags": [ "bag_l" ]},
+    {"code": "7296073731771", "name": "ש.אשפהXL ריחניות2*15 LU", "size": "1 units", "stores": [ "shufersal_online" ], "tags": [ "bag_xl" ]},
+    {"code": "7296073731788", "name": "ש.אשפהXXL+שרוך2*10י LU", "size": "1 units", "stores": [ "shufersal_online" ], "tags": [ "bag_xxl" ]},
+    {"code": "7296073731795", "name": "שקיות אשפהL+שרוך60 LU", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ], "tags": [ "bag_l" ]},
+    {"code": "7296073731801", "name": "שקיות אשפה L+שרוךLU 55", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ], "tags": [ "bag_l" ]},
+    {"code": "7296073731818", "name": "שקיות אשפהXXL+שרוך20י LU", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ], "tags": [ "bag_xxl" ]},
+    {"code": "7296073731825", "name": "שקיות אשפה L+שרוך100 LU", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ], "tags": [ "bag_l" ]},
+    {"code": "7296073750604", "name": "שקיות אשפהSריחני50 XPO", "size": "1 units", "stores": [ "shufersal_online" ], "tags": [ "bag_s" ]},
+    {"code": "7296073750611", "name": "50שקיות XXL אשפה XPO", "size": "1 units", "stores": [ "shufersal_online" ], "tags": [ "bag_xxl" ]},
+    {"code": "7296073750628", "name": "25שקיות אשפהXXL+ידית XPO", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ], "tags": [ "bag_xxl" ]},
+    {"code": "7296073750635", "name": "20שקיות אשפהXXL+ידית XPO", "size": "1 units", "stores": [ "shufersal_online" ], "tags": [ "bag_xxl" ]},
+    {"code": "7296073750642", "name": "שקיות אשפהL+שרוך30י XPO", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ], "tags": [ "bag_l" ]},
+    {"code": "7296073750659", "name": "ש.אשפהL ריחני+שרוךXPO 40", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ], "tags": [ "bag_l" ]},
+    {"code": "7296073750666", "name": "ש.אשפהXL ריחניותXPO 2*15", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ], "tags": [ "bag_xl" ]},
+    {"code": "7296073750673", "name": "ש.אשפהXXL+שרוך2*10 XPO", "size": "1 units", "stores": [ "shufersal_online" ], "tags": [ "bag_xxl" ]},
+    {"code": "7296073750680", "name": "שקיות אשפהL+שרוך60 XPO", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ], "tags": [ "bag_l" ]},
+    {"code": "7296073750697", "name": "שקיות אשפה L+שרוךXPO 55", "size": "1 units", "stores": [ "shufersal_online" ], "tags": [ "bag_l" ]},
+    {"code": "7296073750703", "name": "שקיות אשפהXXL+שרוך20 XPO", "size": "1 units", "stores": [ "shufersal", "shufersal_online" ], "tags": [ "bag_xxl" ]},
+    {"code": "7296073750710", "name": "שקיות אשפה L+שרוך100 XPO", "size": "1 units", "stores": [ "shufersal_online" ], "tags": [ "bag_l" ]}
    ],
    "other_matches": ["3574661039725", "3574661200019", "3574661332581", "3574661520353", "44118", "7290010234769", "7290116533667", "7290116533735", "7290120127586", "7290122887068", "7290122887075", "7290122887082", "7290122887099", "7296073658528"]
   },
@@ -1713,6 +1780,7 @@
    "made": "2026-12-15",
    "words": ["מדיח", "טבליות", "קפסול", "פיניש"],
    "common_size": "1 units",
+   "large": "items",
    "items": [
     {"code": "4640018993343", "name": "קפסולות למדיח קוואנטום 30 טבליות פיניש", "size": "375 g", "stores": [ "ampm" ]},
     {"code": "4640018993398", "name": "טבליות למדיח פאוארבול פיניש קוואנטום 60 טבליות", "size": "1 units", "stores": [ "shufersal", "shufersal_online", "ramilevy_online" ]},
@@ -1761,6 +1829,7 @@
    "made": "2026-12-15",
    "words": ["משחת", "שיניים", "קולגייט", "סנסודיין", "אורל בי", "בלנדמד", "אלמקס", "פרודונטקס", "קרסט", "סיגנל", "אלגל", "מרידול", "סנסודין", "הגנה מלאה", "אופטיק"],
    "common_size": "75 ml",
+   "large": "l",
    "items": [
     {"code": "4001638098045", "name": "משחת שיניים צמחית 75 מ\"ל", "size": "75 ml", "stores": [ "shufersal_online" ]},
     {"code": "4084500739253", "name": "אורל בי 3D Whiteלובן75מל", "size": "75 ml", "stores": [ "shufersal_online" ]},
@@ -1889,6 +1958,7 @@
    "made": "2026-12-15",
    "words": ["שמפו", "שמפ", "3ב1", "3 ב1", "הד&שולדרס"],
    "common_size": "500 ml",
+   "large": "l",
    "items": [
     {"code": "179750642508", "name": "שמפו נגד קשקשים לומלו", "size": "500 ml", "stores": [ "shufersal_online" ]},
     {"code": "241621988739", "name": "שמפו קרטין לשיער מתולתל", "size": "500 ml", "stores": [ "shufersal_online" ]},
@@ -2236,6 +2306,7 @@
    "made": "2026-12-15",
    "words": ["סבון", "ידיים", "פמלי"],
    "common_size": "1 l",
+   "large": "l",
    "items": [
     {"code": "7290000297187", "name": "קמיל בלו אל סבון מועשר בשמנים 750 מ\"ל", "size": "750 ml", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
     {"code": "7290000297231", "name": "קמיל בלו אל סבון מועשר בשמנים 750 מ\"ל", "size": "750 ml", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
@@ -2345,6 +2416,7 @@
    "made": "2026-12-15",
    "words": ["אלומ", "נייר כסף", "רדיד"],
    "common_size": "1 units",
+   "large": "items",
    "items": [
     {"code": "7290000197326", "name": "רדיד אלומיניום  זוג 2 * 7.5 מטר ניקול", "size": "15 m", "stores": [ "tivtaam", "ampm", "ramilevy_online" ]},
     {"code": "7290000197340", "name": "רדיד אלומניום ארוך 45 ס\"מ רוחב ניקול 7.5 מטר", "size": "7.5 units", "stores": [ "ramilevy_online" ]},
@@ -2384,6 +2456,7 @@
    "words": ["מים", "מי עדן", "נביעות", "עין גדי", "נסטלה", "אקווה", "סאן בנדטו", "סן בנדטו"],
    "not": ["בטעם", "כתמים", "במים", "מסיר", "טונה", "מיסלר", "להסרת", "טעם", "פירות", "תרסיס"],
    "common_size": "1.5 l",
+   "large": "l",
    "items": [
     {"code": "3068320014067", "name": "מים מינרליים אוויאן ספורט 750 מ\"ל", "size": "1000 ml", "stores": [ "tivtaam", "ampm" ]},
     {"code": "3068320017846", "name": "מים מינרלים אוויאן 1 ליטר", "size": "1000 ml", "stores": [ "tivtaam" ]},
@@ -2458,6 +2531,7 @@
    "made": "2026-12-15",
    "words": ["קמח"],
    "common_size": "1 kg",
+   "large": "kg",
    "items": [
     {"code": "4601780002572", "name": "קמח מקפה 1 ק\"ג", "size": "1000 g", "stores": [ "tivtaam" ]},
     {"code": "7290000515014", "name": "קמח ארוז 1 ק\"ג", "size": "1 kg", "stores": [ "shufersal_online" ]},
@@ -2525,6 +2599,7 @@
    "made": "2026-12-15",
    "words": ["קנולה"],
    "common_size": "1 l",
+   "large": "l",
    "items": [
     {"code": "7290000144474", "name": "שמן עץ הזית קנולה 1 ליטר בריאות מהטבע", "size": "1 l", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ]},
     {"code": "7290000243566", "name": "שמן קנולה+נוגד חמצון750", "size": "750 ml", "stores": [ "shufersal_online" ]},
@@ -2558,6 +2633,7 @@
    "made": "2026-12-15",
    "words": ["אורז"],
    "common_size": "1 kg",
+   "large": "kg",
    "items": [
     {"code": "183837123408", "name": "טריז'רז אורז בסמטי 5 ק\"ג", "size": "5 units", "stores": [ "ramilevy_online" ]},
     {"code": "5011157630281", "name": "Tilda  אורז בסמטי טילדה 1 קג", "size": "1 kg", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ]},
@@ -2636,6 +2712,7 @@
    "made": "2026-12-15",
    "words": ["עדש"],
    "common_size": "500 g",
+   "large": "kg",
    "items": [
     {"code": "7290001990414", "name": "עדשים אדומות סוגת 1 ק\"ג", "size": "1 kg", "stores": [ "shufersal", "shufersal_online", "ramilevy_online" ]},
     {"code": "7290002319184", "name": "עדשים אדומות מיה 500 גרם", "size": "500 g", "stores": [ "ramilevy_online" ]},
@@ -2665,6 +2742,7 @@
    "made": "2026-12-15",
    "words": ["חומוס", "גרגרי"],
    "common_size": "500 g",
+   "large": "kg",
    "items": [
     {"code": "7290001041222", "name": "חומוס לבן ענק מיה 1 ק\"ג", "size": "1 kg", "stores": [ "ramilevy_online" ]},
     {"code": "7290001990261", "name": "חומוס 1 ק\"ג סוגת", "size": "1 kg", "stores": [ "shufersal", "shufersal_online", "ramilevy_online" ]},
@@ -2708,6 +2786,7 @@
    "made": "2026-12-15",
    "words": ["תירס"],
    "common_size": "550 g",
+   "large": "kg",
    "items": [
     {"code": "3017800501627", "name": "גרעיני תירס3*150ג דוסי", "size": "450 g", "stores": [ "shufersal_online" ]},
     {"code": "3017800501658", "name": "תירס מתוק 300 גרם", "size": "300 g", "stores": [ "tivtaam" ]},
@@ -2762,6 +2841,7 @@
    "made": "2026-12-15",
    "words": ["רסק", "רכז עגבני", "רוטב עגב", "פריכוז", "עגבניות מרוכז", "ר.עגב", "תרכיז", "BX"],
    "common_size": "100 g",
+   "large": "kg",
    "items": [
     {"code": "7290000207063", "name": "רסק עגבניות פריכוז 260 גרם יכין", "size": "240 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ]},
     {"code": "7290000207162", "name": "רוטב עגבניות 22BX 100 ג' יכין", "size": "100 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ]},
@@ -2803,6 +2883,7 @@
    "made": "2026-12-15",
    "words": ["קטשופ", "קאטשופ", "קטצ'ופ", "ketchup", "מתבל עגבניות", "מתבל היינץ"],
    "common_size": "750 g",
+   "large": "kg",
    "items": [
     {"code": "7290000072623", "name": "קטשופ בקבוק לחיץ אסם 750 גרם", "size": "750 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ]},
     {"code": "7290013521491", "name": "קטשופ אורגני 567 גרם", "size": "567 g", "stores": [ "ramilevy_online" ]},
@@ -2830,6 +2911,7 @@
    "made": "2026-12-15",
    "words": ["מיונ", "הלמנ", "ממרח היינץ", "ממרח לחיץ", "ממרח מופחת"],
    "common_size": "500 g",
+   "large": "kg",
    "items": [
     {"code": "4007745058804", "name": "נטורפוד מיונז אורגני 350 גרם", "size": "340 g", "stores": [ "shufersal_online", "ampm" ]},
     {"code": "4604248000103", "name": "רוטב מיונז עם שמן זית 800 גר", "size": "800 g", "stores": [ "ramilevy_online" ], "doubt": "left unclear in the hand check; read the name", "unsure": true},
@@ -2883,6 +2965,7 @@
    "made": "2026-12-15",
    "words": ["דבש"],
    "common_size": "500 g",
+   "large": "kg",
    "items": [
     {"code": "7290002130567", "name": "דבש דבורים טהור יד מרדכי 350 גרם", "size": "350 g", "stores": [ "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ]},
     {"code": "7290002130574", "name": "דבש טהור 500 גר יד מרדכי זכוכית", "size": "500 g", "stores": [ "tivtaam" ]},
@@ -2926,6 +3009,7 @@
    "made": "2026-12-15",
    "words": ["שיבולת", "שבולת", "קוואקר", "קווקר", "דייס", "ש.שועל"],
    "common_size": "500 g",
+   "large": "kg",
    "items": [
     {"code": "5000108478119", "name": "קוואקר שיבולת שועל 500 ג", "size": "500 g", "stores": [ "shufersal", "shufersal_online" ]},
     {"code": "5010026519368", "name": "מורנפלייק שיבולת שועל שקית 500גרם", "size": "500 g", "stores": [ "ramilevy_online" ]},
@@ -2972,6 +3056,7 @@
    "made": "2026-12-15",
    "words": ["בוטנ"],
    "common_size": "510 g",
+   "large": "kg",
    "items": [
     {"code": "37600309417", "name": "חמאת בוטנים סקיפי קלאסי 454 גרם", "size": "454 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm" ]},
     {"code": "37600309424", "name": "חמאת בוטנים סקיפי עם שברי בוטנים 454 גרם", "size": "454 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm" ]},
@@ -3014,6 +3099,7 @@
    "words": ["ירוק", "גרין", "green", "מאצ'ה", "סנצ'ה", "ג'סמין"],
    "with": ["תה", "שקיק", "חליט", "ויסוצקי", "ליפטון", "טוויננגס", "טווינינגס", "עלים", "tea"],
    "common_size": "25 items",
+   "large": "items",
    "items": [
     {"code": "4009300011040", "name": "תה ירוק תפוח 20יח*1.75גר", "size": "35 g", "stores": [ "shufersal", "shufersal_online" ]},
     {"code": "4009300522935", "name": "פומפדור תה ירוק עם לימונית ולואיזה", "size": "30 g", "stores": [ "shufersal_online", "ramilevy_online" ]},
@@ -3079,6 +3165,7 @@
    "words": ["תה", "ארל", "ויסוצקי", "ליפטון", "שקיק"],
    "not": ["משקה", "ליטר", "מ\"ל", "פית", "יטבתה", "ירוק", "חליט", "קמומיל"],
    "common_size": "25 items",
+   "large": "items",
    "items": [
     {"code": "4605246003516", "name": "תפזורת תה שחור ציילון100", "size": "100 g", "stores": [ "shufersal", "shufersal_online" ]},
     {"code": "4605246003523", "name": "תה שחור גולדן צילוני25ש", "size": "50 g", "stores": [ "shufersal", "shufersal_online" ]},
@@ -3109,6 +3196,7 @@
    "words": ["חליט", "תה", "קמומיל", "נענע", "לואיזה", "רויבוס", "מרווה", "שקיק", "הגן הקסום", "גן קסום"],
    "not": ["משקה", "ליטר", "מ\"ל", "פית", "יטבתה", "תה ירוק", "תה שחור", "ארל גריי"],
    "common_size": "25 items",
+   "large": "items",
    "items": [
     {"code": "4009300013631", "name": "פומפדור חליטת חורף פאי תפוחי עץ", "size": "84 g", "stores": [ "ramilevy_online" ]},
     {"code": "4009300014560", "name": "פומפדור חליטת חורף סנגריה חמה", "size": "50 g", "stores": [ "ramilevy_online" ]},
@@ -3213,6 +3301,7 @@
    "words": ["נמס", "קפה", "טסטר", "טייסטר", "דוידוף", "נסקפה", "ג'ייקובס", "פלטינום", "גולדסטאר", "טייסטר", "פלטינום", "גולדסטאר"],
    "not": ["קפסול", "פולי", "מרק", "סימילאק", "בירה", "טורקי", "קפה שחור"],
    "common_size": "200 g",
+   "large": "kg",
    "items": [
     {"code": "4000799136894", "name": "קפה נמס אורגני מ.בהקפה 100 גר מאנט האגן", "size": "100 g", "stores": [ "tivtaam" ]},
     {"code": "4061445096689", "name": "קפה דוידוף מגורען 100 גר ESPRESSO 57", "size": "100 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ramilevy_online" ]},
@@ -3257,6 +3346,7 @@
    "words": ["מלח"],
    "not": ["ללא מלח", "מופחת", "במלח", "עם מלח", "ומלח", "חטיף", "בייגל", "קרקר", "פרצל", "שקד", "בוטנ", "גרעינ", "פיסטוק", "קשיו", "אגוז", "שמן", "חמאה", "מלוח", "דג", "ים המלח", "מלח אמבט", "פילינג"],
    "common_size": "1 kg",
+   "large": "kg",
    "items": [
     {"code": "7290000523125", "name": "מלח ים יבש מלח הארץ 250 גרם", "size": "250 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ]},
     {"code": "7290000523224", "name": "מלח ים יבש 500 גרם מלח הארץ", "size": "500 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ]},
@@ -3287,6 +3377,7 @@
    "words": ["מלח"],
    "not": ["ללא מלח", "מופחת", "במלח", "עם מלח", "ומלח", "חטיף", "בייגל", "קרקר", "פרצל", "שקד", "בוטנ", "גרעינ", "פיסטוק", "קשיו", "אגוז", "שמן", "חמאה", "מלוח", "דג", "ים המלח", "מלח אמבט", "פילינג"],
    "common_size": "1 kg",
+   "large": "kg",
    "items": [
     {"code": "7290000523811", "name": "מלח הארץ גס צנצנת 1 ק\"ג", "size": "1 kg", "stores": [ "shufersal_online", "tivtaam", "ramilevy_online" ]},
     {"code": "7290004063115", "name": "מלח מטבח עבה סלית 1 ק\"ג בד\"ץ", "size": "1 kg", "stores": [ "tivtaam", "ampm", "ramilevy_online" ]},
@@ -3311,6 +3402,7 @@
    "made": "2026-12-15",
    "words": ["פלפל שחור", "פלפל"],
    "common_size": "90 g",
+   "large": "kg",
    "items": [
     {"code": "52100030043", "name": "פלפל שחור טחון גס 42 גרם", "size": "42 g", "stores": [ "ampm" ]},
     {"code": "52100030234", "name": "פלפל שחור 53 גרם", "size": "53 g", "stores": [ "ampm" ]},
@@ -3369,6 +3461,7 @@
    "made": "2026-12-15",
    "words": ["פפריק", "פלפל אדום"],
    "common_size": "80 g",
+   "large": "kg",
    "items": [
     {"code": "52100004488", "name": "פפריקה 60 גרם", "size": "60 g", "stores": [ "ampm" ]},
     {"code": "7290000134376", "name": "תבלין פפריקה מתוקה בשמן 90 מיכ", "size": "90 g", "stores": [ "shufersal_online", "ampm" ]},
@@ -3437,6 +3530,7 @@
    "made": "2026-12-15",
    "words": ["כמון"],
    "common_size": "100 g",
+   "large": "kg",
    "items": [
     {"code": "1751121", "name": "כמון במשקל", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "7290000134833", "name": "תבליני טעם וריח, 100% כמון מזרחי", "size": "100 g", "stores": [ "shufersal_online", "ampm" ]},
@@ -3467,6 +3561,7 @@
    "made": "2026-12-15",
    "words": ["כורכו"],
    "common_size": "80 g",
+   "large": "kg",
    "items": [
     {"code": "7290000134840", "name": "תבליני טעם וריח, 100% כורכום, 100 גרם", "size": "100 g", "stores": [ "shufersal_online", "ampm" ]},
     {"code": "7290001970089", "name": "כורכום במשקל", "size": "by weight", "stores": [ "shufersal_online" ]},
@@ -3497,6 +3592,7 @@
    "made": "2026-12-15",
    "words": ["קינמון", "קנמון", "קנה"],
    "common_size": "80 g",
+   "large": "kg",
    "items": [
     {"code": "1775776", "name": "קינמון מקלות", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "4793000637005", "name": "קינמון ציילוני אמיתי טחון אורגני", "size": "50 g", "stores": [ "shufersal_online", "ampm" ]},
@@ -3528,6 +3624,7 @@
    "words": ["סוכר"],
    "not": ["סוכריות", "ללא סוכר", "ללא תוספת סוכר", "לל\"ס", "מופחת סוכר", "סוכרזית", "מסוכר"],
    "common_size": "1 kg",
+   "large": "kg",
    "items": [
     {"code": "7290000211503", "name": "סוכר לבן ארוז בשקית סוגת 1 ק\"ג", "size": "1000 g", "stores": [ "tivtaam", "ampm" ]},
     {"code": "7290003643387", "name": "סוכר לבן צנצנת סוגת 1 ק\"ג", "size": "1 kg", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ]},
@@ -3547,15 +3644,10 @@
    "source": "tests/user-14.json",
    "made": "2026-12-15",
    "words": ["חזה", "שניצל", "פילה עוף", "פטם"],
-   "unsure_tags": [
-    "frozen",
-    "thawed",
-    "bone",
-    "breaded",
-    "coat",
-    "meat"
-   ],
+   "unsure_tags": ["frozen", "thawed", "bone", "breaded", "coat", "meat"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "1kg",
    "items": [
     {"code": "2610182", "name": "חזה עוף ארוז קפוא חתם סופר", "size": "by weight", "stores": [ "ramilevy_online" ], "tags": [ "frozen" ]},
     {"code": "2680154", "name": "חזה עוף פרוס טרי-קורניש חן", "size": "by weight", "stores": [ "ramilevy_online" ], "tags": [ "sliced" ]},
@@ -3619,12 +3711,10 @@
    "source": "tests/user-14.json",
    "made": "2026-12-15",
    "words": ["טחון", "טחונ", "קצוץ"],
-   "unsure_tags": [
-    "frozen",
-    "thawed",
-    "bone"
-   ],
+   "unsure_tags": ["frozen", "thawed", "bone"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "1kg",
    "items": [
     {"code": "1004746", "name": "בשר בקר טחון טרי", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "4000257", "name": "טחון בקר וכבש", "size": "by weight", "stores": [ "tivtaam" ], "doubt": "beef + lamb mix", "unsure": true},
@@ -3645,9 +3735,9 @@
     {"code": "7290008351843", "name": "בשר טחון מבשר קפוא חלק", "size": "by weight", "stores": [ "shufersal_online" ], "tags": [ "frozen" ]},
     {"code": "7290009003666", "name": "בשר טחון מעובד מופשר חלק", "size": "by weight", "stores": [ "shufersal", "shufersal_online" ], "tags": [ "thawed" ]},
     {"code": "7290009003673", "name": "טחון כתף מעובד מופשרחלק", "size": "by weight", "stores": [ "shufersal" ], "tags": [ "thawed" ]},
-    {"code": "7290009012866", "name": "בשר טחון מעובד מופ מוכשר", "size": "by weight", "stores": [ "shufersal_online" ]},
+    {"code": "7290009012866", "name": "בשר טחון מעובד מופ מוכשר", "size": "by weight", "stores": [ "shufersal_online" ], "tags": [ "thawed" ]},
     {"code": "7290009149340", "name": "טחון כתף מעובד מופשרמוכש", "size": "by weight", "stores": [ "shufersal", "shufersal_online" ], "tags": [ "thawed" ]},
-    {"code": "7290009149906", "name": "צלעות טחון מעובד מופ חלק", "size": "by weight", "stores": [ "shufersal_online" ]},
+    {"code": "7290009149906", "name": "צלעות טחון מעובד מופ חלק", "size": "by weight", "stores": [ "shufersal_online" ], "tags": [ "thawed" ]},
     {"code": "7290118758235", "name": "בשר טחון טרי לקבב/המבורגר", "size": "by weight", "stores": [ "tivtaam" ], "tags": [ "mix" ]},
     {"code": "7290119951291", "name": "טחון בקר אנגוס 500 גרם", "size": "500 g", "stores": [ "ramilevy_online" ]},
     {"code": "7296073454182", "name": "אסאדו טחון מעובד מופשר", "size": "by weight", "stores": [ "shufersal_online" ], "tags": [ "thawed" ]},
@@ -3666,6 +3756,7 @@
    "made": "2026-12-15",
    "words": ["קוטג", "קוטז"],
    "common_size": "250 g",
+   "large": "kg",
    "items": [
     {"code": "7290000041445", "name": "קוטג' תנובה 5% שומן 250 ג' עד\"ח", "size": "250 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ]},
     {"code": "7290000041452", "name": "קוטג' תנובה 9% שומן 250 ג' עד\"ח", "size": "250 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ramilevy_online" ]},
@@ -3687,6 +3778,7 @@
    "words": ["חלב", "בקבוקר"],
    "not": ["שוקולד", "חלבה", "חטיף", "שוקו", "יוגורט", "מעדן", "עוגיות", "עוגי", "ריבת", "גלידה", "ממרח", "ופל", "וופל", "ביסקוויט", "פודינג", "קרמל"],
    "common_size": "1 l",
+   "large": "l",
    "items": [
     {"code": "7290000040974", "name": "חלב טרי דל לקטוז 2% תנובה 1 ליטר", "size": "1 l", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ]},
     {"code": "7290000042015", "name": "חלב 3% מהדרין שקית 1 ל", "size": "1 l", "stores": [ "shufersal", "shufersal_online" ]},
@@ -3729,6 +3821,8 @@
    "made": "2026-12-15",
    "words": ["תפוח ירוק", "תפוחים ירוקים", "גרני", "סמית", "סמיט", "גרנד", "תפו\"ע"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "1kg",
    "items": [
     {"code": "116", "name": "תפוח עץ ירוק גרנד סמיט", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "2013", "name": "תפוח עץ בשקית", "size": "by weight", "stores": [ "ramilevy_online" ], "doubt": "apple in a bag, variety not stated", "unsure": true},
@@ -3749,6 +3843,8 @@
    "made": "2026-12-15",
    "words": ["פינק", "ליידי", "תפו\"ע", "קריספי"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "1kg",
    "items": [
     {"code": "5942", "name": "תפו\"ע קריספי", "size": "by weight", "stores": [ "tivtaam" ], "doubt": "Crispy, variety unclear", "unsure": true},
     {"code": "7290000041315", "name": "תפוח עץ פינק", "size": "by weight", "stores": [ "ampm" ]},
@@ -3770,6 +3866,8 @@
    "made": "2026-12-15",
    "words": ["גמבה", "פלפל אדום", "פלפל"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "1kg",
    "items": [
     {"code": "104", "name": "פלפל אדום", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "328", "name": "פלפל רומרו", "size": "by weight", "stores": [ "ramilevy_online" ], "doubt": "Romero long red pepper", "unsure": true},
@@ -3796,6 +3894,7 @@
    "made": "2026-12-15",
    "words": ["חומץ", "בלסמי", "חומצה אצטית"],
    "common_size": "1 l",
+   "large": "l",
    "items": [
     {"code": "4100470106700", "name": "חומץ תפוחים אורגני 750 מל", "size": "750 ml", "stores": [ "tivtaam", "ramilevy_online" ]},
     {"code": "4607002994328", "name": "חומץ 9% 1 ליטר", "size": "1 l", "stores": [ "shufersal", "shufersal_online" ]},
@@ -3846,6 +3945,7 @@
    "made": "2026-12-15",
    "words": ["טונה"],
    "common_size": "4 items",
+   "large": "items",
    "items": [
     {"code": "7290000450308", "name": "טונה במים פוסידון 108 גרם", "size": "108 g", "stores": [ "ampm" ], "doubt": "tuna type not stated: when the user names light tuna it is shown, never counted", "unsure": true},
     {"code": "7290002551010", "name": "סטארקיסט  טונה במים 160גרם בי", "size": "160 g", "stores": [ "tivtaam", "ampm", "ramilevy_online" ], "doubt": "tuna type not stated: when the user names light tuna it is shown, never counted", "unsure": true},
@@ -3874,6 +3974,7 @@
    "made": "2026-12-15",
    "words": ["סופג", "מגבת נייר", "מגבות נייר", "מגבת", "מגבות"],
    "common_size": "6 items",
+   "large": "items",
    "items": [
     {"code": "7290000188355", "name": "מגבות נייר ניקול 6 יחידות", "size": "59 m", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ]},
     {"code": "7290000189192", "name": "סופר מטלית מטליות נייר רב פעמיות ניקול 63 יחידות", "size": "18 m", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ramilevy_online" ], "doubt": "Nicol multi-use reusable paper cloth", "unsure": true},
@@ -3920,6 +4021,7 @@
    "made": "2026-12-15",
    "words": ["כוסמ", "קוסמ"],
    "common_size": "750 g",
+   "large": "kg",
    "items": [
     {"code": "2608523", "name": "לחם מחמצת כוסמין", "size": "1 units", "stores": [ "ramilevy_online" ]},
     {"code": "7290000003450", "name": "חלת כוסמין ללא סוכר 400", "size": "400 g", "stores": [ "shufersal_online" ], "doubt": "roll / pita / challah / wheat+spelt (rule: unsure)", "unsure": true},
@@ -3973,6 +4075,8 @@
    "words": ["9%"],
    "with": ["צהוב", "עמק", "גאודה", "גבינ", "גב.", "נעם", "נועם"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "1kg",
    "items": [
     {"code": "5079665", "name": "גבינת נעם 9% שומן פרוס", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "7290004122348", "name": "עמק גבינה צהובה חצי קשה 9% מופחתת שומן", "size": "200 g", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ]},
@@ -3999,6 +4103,8 @@
    "made": "2026-12-15",
    "words": ["ג'ינג'ר", "גינגר", "זנגביל", "ג'ינגר", "זנגויל"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "1kg",
    "items": [
     {"code": "225", "name": "ג'ינג'ר תפזורת", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "42220", "name": "גינגר  במשקל", "size": "by weight", "stores": [ "ampm" ]},
@@ -4022,6 +4128,8 @@
    "made": "2026-12-15",
    "words": ["גזר"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "1kg",
    "items": [
     {"code": "102", "name": "גזר ארוז", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "7290000001661", "name": "גזר תפזורת", "size": "by weight", "stores": [ "shufersal" ]},
@@ -4048,6 +4156,8 @@
    "made": "2026-12-15",
    "words": ["מלפפ", "קירבי"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "1kg",
    "items": [
     {"code": "101", "name": "מלפפון", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "40363", "name": "מלפפון", "size": "by weight", "stores": [ "ampm" ]},
@@ -4080,6 +4190,8 @@
    "words": ["עגבני", "עגבנייה", "שרי", "מגי", "קלמר", "לובלו", "אשכול", "ליקופן", "ויטני", "וויטני", "מנומר"],
    "not": ["רוטב", "מרוסק", "ברוטב", "מיובש", "מחית", "חתוכ", "שרימפס", "לפסטה", "רסק", "מיץ", "ממרח", "אשכולית", "אשכוליות", "שריר", "קשרים", "פסטה", "קפוא", "שימורים", "קטשופ"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "1kg",
    "items": [
     {"code": "100", "name": "עגבניה", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "162", "name": "עגבניות שרי פרימיום", "size": "by weight", "stores": [ "ramilevy_online" ]},
@@ -4149,6 +4261,7 @@
    "words": ["שמן זית", "ש.זית", "שמ.זית", "כתית", "זית"],
    "not": ["זיתים", "זיתי", "גלעין", "כבוש", "מגבונ", "סבון", "שמפו", "קרם", "ספריי", "תרסיס", "למאור", "ממרח", "רוטב", "טונה", "סרדינ", "בשמן זית", "פסטו"],
    "common_size": "750 ml",
+   "large": "l",
    "items": [
     {"code": "48327203513", "name": "שמן זית כתית מעולה 750 מ\"ל YBARRA", "size": "750 ml", "stores": [ "tivtaam" ]},
     {"code": "7290003215683", "name": "שמן זית טבע גב 750מ\"ל", "size": "750 ml", "stores": [ "tivtaam" ]},
@@ -4197,6 +4310,7 @@
    "made": "2026-12-15",
    "words": ["טואלט", "נ.ט.", "נ.ט ", "לילי", "מולט", "קלינקס", "סנו סופט", "גלילים", "מגה רול"],
    "common_size": "32 items",
+   "large": "items",
    "items": [
     {"code": "5029053002408", "name": "נייר טואלט פרימיום לבן קלינקס 9 גלילים", "size": "228 m", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ]},
     {"code": "5029053002439", "name": "נייר טואלט פרימיום צהוב קלינקס 9 גלילים", "size": "258 m", "stores": [ "tivtaam", "ramilevy_online" ]},
@@ -4257,6 +4371,7 @@
    "made": "2026-12-15",
    "words": ["בסמטי", "בסמאטי", "בסמתי", "באסמטי", "טילדה", "דאווט", "טאג מאהל"],
    "common_size": "1 kg",
+   "large": "kg",
    "items": [
     {"code": "183837123408", "name": "טריז'רז אורז בסמטי 5 ק\"ג", "size": "5 units", "stores": [ "ramilevy_online" ]},
     {"code": "5011157630281", "name": "Tilda  אורז בסמטי טילדה 1 קג", "size": "1 kg", "stores": [ "shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online" ]},
@@ -4303,6 +4418,8 @@
    "made": "2026-12-15",
    "words": ["תפוח אדמה", "תפוחי אדמה", "תפו\"א", "תפוא", "תפ\"א", "תפוד", "ת.אדמה"],
    "common_size": "by weight",
+   "large": "kg",
+   "default_amount": "2kg",
    "items": [
     {"code": "111", "name": "תפוח אדמה לבן ארוז", "size": "by weight", "stores": [ "ramilevy_online" ]},
     {"code": "143", "name": "תפוח אדמה כסביה", "size": "by weight", "stores": [ "ramilevy_online" ], "doubt": "variety name unclear (כסביה); check it is potato", "unsure": true},
@@ -4357,6 +4474,7 @@
    "made": "2026-12-15",
    "words": ["טונה", "פילטונה", "סטארקיסט"],
    "common_size": "560 g",
+   "large": "kg",
    "items": [
     {"code": "670604", "name": "טונה בהירה בשמן 112 גרם רמי לוי", "size": "112 g", "stores": [ "ramilevy_online" ]},
     {"code": "673377", "name": "טונה בהירה בשמן 112 ג בד\"ץ רמי לוי", "size": "112 g", "stores": [ "ramilevy_online" ]},
@@ -4441,6 +4559,7 @@
    "made": "2026-12-15",
    "words": ["ביצים", "ביצי", "ביצה"],
    "common_size": "12 items",
+   "large": "items",
    "items": [
     {"code": "723098308284", "name": "ביצי אומגה 12יח L", "size": "1 units", "stores": [ "ramilevy_online" ]},
     {"code": "723098308338", "name": "ביצים 12 יח גדול L", "size": "1 units", "stores": [ "ramilevy_online" ]},
