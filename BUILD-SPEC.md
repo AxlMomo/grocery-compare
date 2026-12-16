@@ -320,7 +320,7 @@ Products and barcodes change over time, so a confirmed product missing from toda
 
 ## Known limits (16 December, can wait)
 
-The third review's own can-wait list did not reach the builder; these are the limits seen while fixing its must-fix items.
+Seen in the third review and while fixing its findings.
 
 - **Wrong sizes in the files.** A size the file gets wrong but within ten times of the line's price per kilo is trusted (Rami Levy toothpaste 7290108353358 "500 ml" at 15.10).
 - **Name sizes** are read only when the file counts items, or when the file's size is out of line; a name that says "8 kg" while the file says 9 kg keeps the file's 9 kg and carries a doubt (laundry powder).
@@ -329,3 +329,10 @@ The third review's own can-wait list did not reach the builder; these are the li
 - **Single items.** "ביחידה בודדת" in a name is not read as a count of one; such a product stays under count unknown.
 - **Tier words** other than פלטינה and פלטינום (gold, VIP) are not yet told apart from product names.
 - **The sweep's** cheaper-product check reads its own sizes and skips products whose count is unknown or that are measured in packs.
+- **Mixes across kinds.** The ways do not always mix two products of a line: 3 kg of oranges at Shufersal showed 19.70, and 17.70 with juice oranges mixed in.
+- **Whole pieces** are treated as divisible above their minimum weight (2 kg of a 1.4-1.8 kg fillet).
+- **By-weight minimums.** When a deal's text says 3 kg and its fields say 2.5 kg, 2.5 kg is counted with no doubt shown.
+- **`list choose --add`** twice with the same product adds it twice, with no warning.
+- **Common size** of dishwasher tablets and foil is one unit; garlic with no amount becomes 1 kg.
+- **Saved files.** The cache is not checked against files changed later on disk, and `update` does not download a damaged saved file again.
+- **`products WORD --data DIR`** exits 2, and `--json` leaves out whole pieces.
