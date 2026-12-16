@@ -791,7 +791,7 @@ class Basket(unittest.TestCase):
         t = basket_text("counts", "tuna_water:4u", "tuna_oil:2", "spelt_bread:2")
         blk = line_block(t, "tuna_oil")
         self.assertIn("(4 items)", blk)
-        self.assertRegex(blk, r"ways \(common size\) SH: ")
+        self.assertRegex(blk, r"ways \(common size 560 g\) SH: ")
         sb = line_block(t, "spelt_bread")
         self.assertRegex(sb, r"other sizes \w\w: .*vs the cheapest common-size way")
         m = G["mod"]
@@ -1077,7 +1077,7 @@ class Review(unittest.TestCase):
         m = G["mod"]
         # 1+1 at Shufersal Online (deal 4710909): two 100 g packs for 8.90, not 15.00
         blk = line_block(basket_text("coffee", "turkish_coffee:2"), "turkish_coffee")
-        self.assertRegex(blk, r"(?m)^ways \(common size\) SO: 8\.90 = 1 × \(1\+1\) \[SO\d+\] = 2 packs \| 7290001648155 ")
+        self.assertRegex(blk, r"(?m)^ways \(common size 100 g\) SO: 8\.90 = 1 × \(1\+1\) \[SO\d+\] = 2 packs \| 7290001648155 ")
         prod = dict(barcode="7290000000017", shelf_price=10.0, sold_by_weight=False, name="x", description="")
         # second at 50%
         d = self.deal("1", "גאודה השני ב 50%", [[dict(reward_type="0")], [dict(reward_type="10", discount_rate="50")]])
@@ -1098,6 +1098,22 @@ class Review(unittest.TestCase):
         # a by-weight deal below its minimum is named under the ways
         blk = line_block(basket_text("breast", "chicken_breast:1kg"), "chicken_breast")
         self.assertRegex(blk, r'(?m)^deals not in the ways SH: \d+, read them: SH\d+ "[^"]+" \(needs at least 2\.5 kg\)')
+
+    def test_r5_cheaper_size_beside_the_common_size_way(self):
+        doc = jload(G["products"])
+        self.assertEqual(doc["lists"]["vinegar"]["common_size"], "1 l")            # plain vinegar is sold in litres
+        blk = line_block(basket_text("vinegar", "vinegar:1"), "vinegar")
+        first = re.search(r"(?m)^ways \(common size 1 l\) SH: ([\d.]+) = .*?\| (\d+) ", blk)
+        self.assertTrue(first, blk[-1500:])
+        self.assertLess(float(first.group(1)), 10)                                 # plain vinegar leads, not rice vinegar
+        # a cheaper pack per kilo in another size sits on the ways line itself, with both sizes
+        doc["lists"]["vinegar"]["common_size"] = "500 ml"
+        p = os.path.join(G["tmp"], "products-500.json")
+        jdump(doc, p)
+        blk = line_block(basket_text("vinegar5", "vinegar:1", products=p), "vinegar")
+        line = re.search(r"(?m)^ways \(common size 500 ml\) SH: .*$", blk).group(0)
+        self.assertRegex(line, r"^ways \(common size 500 ml\) SH: [\d.]+ = [^|]+\| \d+ [^|]+\|\| CHEAPER PER LITRE IN ANOTHER SIZE "
+                               r"[\d.]+ = .*\(size 1 l, common size 500 ml;")
 
     def test_r7_deal_maximum_for_the_whole_deal(self):
         m = G["mod"]

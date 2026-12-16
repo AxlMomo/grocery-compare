@@ -1855,7 +1855,7 @@ def cmd_basket(args, paths):
                 found.append((mix[0], "MIX " + fmt(mix)[1]))
             return found + fs
 
-        ways, other_ways = {}, {}
+        ways, other_ways, cheaper_other = {}, {}, {}
         for sid in served:
             found = list(wts[sid])
             if T:
@@ -1873,13 +1873,21 @@ def cmd_basket(args, paths):
                         best_pu = (best / (T * sz[0]), size_in_basis(rr[0])[1])
                 for cost, txt in ways_for(others[sid])[:3]:
                     diff = f"{cost - best:+.2f} for {T} packs vs the cheapest common-size way" if best is not None else "no common-size way"
+                    codes = [x for x in others[sid] if txt.split(" | ")[-1].startswith(x[3])]
+                    if codes and size_of(codes[0][6]) != "unknown":
+                        diff = f"size {size_of(codes[0][6])}, common size {common}; " + diff
+                    pu = None
                     if best_pu:
-                        codes = [x for x in others[sid] if txt.split(" | ")[-1].startswith(x[3])]
                         if codes:
                             s2, b2 = size_in_basis(codes[0][6])
                             if s2 and b2 == best_pu[1]:
-                                diff += f"; {cost / (T * s2) - best_pu[0]:+.2f} per {UNIT_EN.get(b2, b2).rstrip('s')}"
+                                pu = cost / (T * s2) - best_pu[0]
+                                diff += f"; {pu:+.2f} per {UNIT_EN.get(b2, b2).rstrip('s')}"
                     o.append((cost, f"{txt} ({diff})"))
+                    # cheaper: per kilo or litre when both sizes are known, else for the same number of packs
+                    if best is not None and sid not in cheaper_other and (pu < -0.005 if pu is not None else cost < best - 0.005):
+                        unit = {"kg": "KG", "l": "LITRE"}.get(best_pu[1], best_pu[1].upper()) if pu is not None else ""
+                        cheaper_other[sid] = (cost, o[-1][1], f"CHEAPER PER {unit} IN ANOTHER SIZE" if unit else "CHEAPER IN ANOTHER SIZE")
                 other_ways[sid] = o
         for sid in served:                   # a deal computed for one product of the line is not listed as skipped
             for o in opts[sid] + others[sid]:
@@ -1887,6 +1895,7 @@ def cmd_basket(args, paths):
         not_computed = {sid: [(book.name(sid, did), book.w_.c[sid]["deals"][did]["text"], why) for did, why in skipped[sid].items()]
                         for sid in served if skipped[sid]}
         res.append(dict(line=lid, list=lst, L=L, amount=amount, table=table, ways=ways, other_ways=other_ways, new=new, gone=gone,
+                        cheaper_other=cheaper_other,
                         unknown_count=unknown_count, not_computed=not_computed))
     save_work(paths, work)
 
@@ -1918,7 +1927,11 @@ def cmd_basket(args, paths):
         body.append(f"count: {len(x['table'])} products")
         for sid in served:
             top = [f"{cost:.2f} = {calc}" for cost, calc in x["ways"].get(sid, [])]
-            label = "ways (common size)" if x["amount"]["kind"] == "pack" and L.get("common_size") not in (None, "by weight") else "ways"
+            by_size = x["amount"]["kind"] == "pack" and L.get("common_size") not in (None, "by weight")
+            label = f"ways (common size {L['common_size']})" if by_size else "ways"
+            if x["cheaper_other"].get(sid):               # rule 28: a cheaper pack of another size sits beside the first way
+                c, t, lab = x["cheaper_other"][sid]
+                top.insert(1 if top else 0, f"{lab} {c:.2f} = {t}")
             body.append(f"{label} {SHORT[sid]}: " + (" || ".join(top) if top else "none from counted products (all unsure, missing, or size unknown)"))
             if x["other_ways"].get(sid):
                 body.append(f"other sizes {SHORT[sid]}: " + " || ".join(f"{c:.2f} = {t}" for c, t in x["other_ways"][sid]))

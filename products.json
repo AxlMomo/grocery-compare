@@ -10,7 +10,7 @@
   "items": "code, name, size, the stores where this code fits; doubt: a caveat to state (such as frozen); unsure: true (or the stores where) when it may not fit at all",
   "tags": "short caveats on an item, defined under 'tags'",
   "unsure_tags": "a list's tags that make an item unsure: shown, never counted, unless the user asked for it or their memory allows it. Change the decision here, in one line",
-  "common_size": "the size most of the list's fitting products come in (or 'by weight'); for a count with no size, ways rank packs of this size and show other sizes apart",
+  "common_size": "the size the list's ordinary product is sold in (or 'by weight'); for a count with no size, ways rank packs of this size, and a cheaper pack of another size is shown beside them with both sizes",
   "unit_weights_g": "one estimate per loose product, for a count turned into weight; every run uses the same",
   "other_matches": "codes that matched the words on the 'made' date and do not fit. Upkeep reports a match that is in neither items nor here as new"
  },
@@ -2383,7 +2383,7 @@
    "made": "2026-12-15",
    "words": ["מים", "מי עדן", "נביעות", "עין גדי", "נסטלה", "אקווה", "סאן בנדטו", "סן בנדטו"],
    "not": ["בטעם", "כתמים", "במים", "מסיר", "טונה", "מיסלר", "להסרת", "טעם", "פירות", "תרסיס"],
-   "common_size": "500 ml",
+   "common_size": "1.5 l",
    "items": [
     {"code": "3068320014067", "name": "מים מינרליים אוויאן ספורט 750 מ\"ל", "size": "1000 ml", "stores": [ "tivtaam", "ampm" ]},
     {"code": "3068320017846", "name": "מים מינרלים אוויאן 1 ליטר", "size": "1000 ml", "stores": [ "tivtaam" ]},
@@ -3795,7 +3795,7 @@
    "source": "tests/user-14.json",
    "made": "2026-12-15",
    "words": ["חומץ", "בלסמי", "חומצה אצטית"],
-   "common_size": "500 ml",
+   "common_size": "1 l",
    "items": [
     {"code": "4100470106700", "name": "חומץ תפוחים אורגני 750 מל", "size": "750 ml", "stores": [ "tivtaam", "ramilevy_online" ]},
     {"code": "4607002994328", "name": "חומץ 9% 1 ליטר", "size": "1 l", "stores": [ "shufersal", "shufersal_online" ]},
