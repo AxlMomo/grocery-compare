@@ -1309,9 +1309,9 @@ class Review3(unittest.TestCase):
         saved = dict(m._SHARED)
         try:                                                      # another store's "12*200" is a carton: no count here
             m._SHARED.clear()
-            m._SHARED["07290000000017"] = [row("טייסטרס צוייס", "200.00", "גרם", desc="טייסטרס צ'וייס 12*200גרם", store="ampm",
-                                                code="7290000000017")]
-            self.assertIsNone(m.count_of(row("קפה נמס טסטרס צ'ויס200ג", "200.00", "גרם", store="shufersal", code="7290000000017")))
+            m._SHARED[m.shared_key("7290005201882")] = [row("טייסטרס צוייס", "200.00", "גרם", desc="טייסטרס צ'וייס 12*200גרם", store="ampm",
+                                                code="7290005201882")]
+            self.assertIsNone(m.count_of(row("קפה נמס טסטרס צ'ויס200ג", "200.00", "גרם", store="shufersal", code="7290005201882")))
         finally:
             m._SHARED.clear()
             m._SHARED.update(saved)
@@ -1324,6 +1324,43 @@ class Review3(unittest.TestCase):
         for b in ("cumin", "turmeric"):
             cost = float(re.search(rf"(?m)^ways SH: ([\d.]+) = ", line_block(out, b)).group(1))
             self.assertLess(cost, 60, b)                          # was 395.00 and 632.00: 50 and 80 "items" of 80 g
+
+    def test_s13_sweep_findings_counts(self):
+        """found by scripts/sweep.py on the 16 December files"""
+        m = G["mod"]
+        row = lambda name, q, unit, pkg="1", store="x", code="": dict(name=name, description="", quantity=q, unit=unit,
+                                                                     units_in_package=pkg, store=store, barcode=code)
+        self.assertIsNone(m.count_of(row("שקית אשפה 90*75 גליל רמי לוי", "1", "יח'", "25")))     # 90 by 75 cm, not 75 rolls
+        self.assertEqual(m.count_of(row("XXLניקול שקיות אשפה לפח ענק 2*10 יחידות", "1.00", "יחידות")), 20)
+        self.assertIsNone(m.count_of(row("זוג שקיות אשפה M", "1", "יח'", "12")))                 # two rolls
+        self.assertIsNone(m.count_of(row("סופר מגבת ניקול 63 יחידות", "17.64", "מטרים")))          # sheets, not rolls
+        self.assertEqual(m.count_of(row("מגבות נייר 6 גלילים", "6", "יח'")), 6)
+        saved = dict(m._SHARED)
+        try:                                                      # "500 גר 16 יח": Rami Levy's pack size 16 shows a carton
+            m._SHARED.clear()
+            m._SHARED[m.shared_key("7290000480442")] = [row("קוואקר שיבולת שועל שקית 500 גרם", "500", "גרם", "16.0000", "ramilevy_online",
+                                                "7290000480442")]
+            am = dict(row("שיבולת שועל קוואקר ש", "500.00", "גרם", "1", "ampm", "7290000480442"),
+                      description="קוואקר שיבולת שועל שקית 500 גר 16 יח")
+            self.assertIsNone(m.count_of(am))
+        finally:
+            m._SHARED.clear()
+            m._SHARED.update(saved)
+
+    def test_s15_packs_counted_in_grams(self):
+        """found by scripts/sweep.py: 10 g steps counted a 125 g pack as 120 g, so 1.5 kg took 13 packs (201.50), not 12"""
+        blk = line_block(basket_text("grams", "green_tea:1.5kg"), "green_tea")
+        self.assertRegex(re.search(r"(?m)^ways RL: .*$", blk).group(0), r"^ways RL: 186\.00 = 12 × 15\.50 = 1\.5 kg, 124\.00 per kg \| 7290000345116 ")
+
+    def test_s14_sweep_runs_on_any_day(self):
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "sweep.py"), "--data", G["data"], "--amounts", "1", "large",
+                            "--json"], capture_output=True, text=True, timeout=600)
+        self.assertEqual(p.returncode, 0, p.stderr[-2000:])
+        j = json.loads(p.stdout)
+        self.assertEqual(j["combinations"], 2 * j["lists"] * 5)
+        self.assertEqual(j["findings"], len(j["items"]))
+        self.assertRegex(p.stderr, r"count: \d+ line, store and amount combinations, \d+ ways checked, \d+ findings")
+        self.assertFalse([f for f in j["items"] if f["kind"] == "unread way"])
 
     def test_s3_short_forms_of_thawed_and_frozen(self):
         m = G["mod"]
@@ -1399,8 +1436,12 @@ class Review3(unittest.TestCase):
             for wl in re.findall(r"(?m)^ways .*$", line_block(full, lid)):
                 self.assertIn(wl, b)                                         # every ways line is the same
             for m_ in re.finditer(r"(?m)^could be cheaper (\w\w): (\d+) of (\d+) .*$", b):
+                self.assertGreater(int(m_.group(2)), 0)
                 if int(m_.group(2)) < int(m_.group(3)):
                     self.assertIn(f"`list show {lid} --store {m_.group(1)} --basket short`", m_.group(0))
+            for m_ in re.finditer(r"(?m)^could be cheaper: none .* in (.*) \(not printed: `list show (\w+) --store S --basket short`\)$", b):
+                self.assertEqual(m_.group(2), lid)
+                self.assertRegex(m_.group(1), r"^[A-Z]{2} \d+(, [A-Z]{2} \d+)*$")
         self.assertEqual(short.strip().splitlines()[-1], full.strip().splitlines()[-1])     # the same counts
         hidden = re.search(r"(?m)^(\d+) more usable deals on rows not printed", short)
         shown = len(re.findall(r"(?m)^[A-Z]{2}\d+ \(", short))
