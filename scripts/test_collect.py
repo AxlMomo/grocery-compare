@@ -1012,22 +1012,27 @@ class Review(unittest.TestCase):
                 return gz(bomb)                                              # declares entities
             if base.startswith("PriceFull7290027600007-002") and served[base] == 1:
                 return raw[:len(raw) // 3]                                   # broken once, fine on the retry
+            if base.startswith("PriceFull7290027600007-001") and served[base] <= 2:
+                return gz(gzip.decompress(raw)[:5000])                       # a whole gzip of half an XML file, twice
             return raw
         d = tmpdir("broken")
         globals()["served_bytes"] = broken
         try:
-            code, j, _ = jrun("update", "--store", "AM", "TT", "SO", data=d)
+            code, j, _ = jrun("update", "--store", "AM", "TT", "SO", "SH", data=d)
         finally:
             globals()["served_bytes"] = orig
-        am, tt, so = j["stores"]["ampm"], j["stores"]["tivtaam"], j["stores"]["shufersal_online"]
+        am, tt, so, sh = j["stores"]["ampm"], j["stores"]["tivtaam"], j["stores"]["shufersal_online"], j["stores"]["shufersal"]
+        self.assertEqual(sh["status"], "FAILED")
+        self.assertIn("unreadable XML", sh["reasons"][0])
         self.assertEqual(am["status"], "FAILED")
         self.assertIn("download incomplete", am["reasons"][0])
         self.assertEqual(tt["status"], "FAILED")
         self.assertIn("DTD or entities", tt["reasons"][0])
         self.assertEqual(so["status"], "OK", so["reasons"])
         self.assertTrue(any("trying again" in x for x in so["log"]), so["log"])
-        code, j, _ = jrun("update", "--store", "AM", data=d)              # the same folder recovers once the file is whole
+        code, j, _ = jrun("update", "--store", "AM", "SH", data=d)        # the same folder recovers once the file is whole
         self.assertEqual(j["stores"]["ampm"]["status"], "OK", j["stores"]["ampm"]["reasons"])
+        self.assertIn(j["stores"]["shufersal"]["status"], ("OK", "PARTIAL"), j["stores"]["shufersal"]["reasons"])
 
     def test_r4_nothing_searched_is_not_success(self):
         d = tmpdir("nothing")
@@ -1135,6 +1140,39 @@ class Review(unittest.TestCase):
         self.assertTrue(any(removed["code"] in f for f in j["failures"]))
         self.assertFalse([f for f in j["failures"] if any(c in f for c, _ in unl)], j["failures"][:5])
 
+    def test_r9_rules_the_mutations_missed(self):
+        m = G["mod"]
+        prod = dict(barcode="7290000000017", shelf_price=10.0, sold_by_weight=False, name="x", description="")
+        two_for = [[dict(reward_type="1", min_qty="2", discounted_price="15")]]
+        # date filter: an ended or future deal is never in the ways, and is named with its dates
+        for kw, why in ((dict(end_date="2026-12-14"), "ended 2026-12-14"), (dict(start_date="2026-12-16"), "starts 2026-12-16")):
+            sk = {}
+            d = self.deal("5", "2 ב 15", two_for, **kw)
+            self.assertEqual(m.deal_sets(self.fake_book("shufersal", d, [prod]), "shufersal", prod, sk), [])
+            self.assertEqual(sk["5"], why)
+        self.assertEqual(m.deal_sets(self.fake_book("shufersal", self.deal("5", "2 ב 15", two_for), [prod]), "shufersal", prod, {})[0][:2], (2, 15.0))
+        # a deal price above the shelf price is not a deal
+        sk = {}
+        d = self.deal("6", "ב 12", [[dict(reward_type="1", min_qty="1", discounted_price="12")]])
+        self.assertEqual(m.deal_sets(self.fake_book("shufersal", d, [prod]), "shufersal", prod, sk), [])
+        self.assertIn("not below the shelf price", sk["6"])
+        # percent off once, not twice
+        d = self.deal("7", "20% הנחה", [[dict(reward_type="2", min_qty="1", discount_rate="20")]])
+        self.assertEqual(m.deal_sets(self.fake_book("shufersal", d, [prod]), "shufersal", prod, {})[0][:2], (1, 8.0))
+        # clubs by chain: Tiv Taam's club 1 never opens Shufersal's club 1
+        d = self.deal("8", "מועדון 2 ב 15", two_for, club_deal=True, club_ids=["1"])
+        w = self.fake_book("shufersal", d, [prod]).w_
+        self.assertEqual(m.DealBook(w, {"tivtaam": ["1"]}, False).kind("shufersal", "8")["kind"], "club")
+        self.assertEqual(m.DealBook(w, {"shufersal": ["1"]}, False).kind("shufersal", "8")["kind"], "usable")
+        # a coupon named only by "קופ." in the text
+        base = next(b for b in fixture_names() if b.startswith("PromoFull7290027600007-001"))
+        block = next(b for b in re.findall(r"<Promotion>.*?</Promotion>", fixture_text(base), re.S) if "<AdditionalIsCoupon>0<" in b)
+        block = re.sub(r"<PromotionDescription>[^<]*<", "<PromotionDescription>קופ. 10 שח הנחה<", block)
+        st = m.SID["shufersal"]
+        row = m.deal_row(st, m.ET.fromstring(block), dict(name="x", ts="20261215030000"))
+        self.assertTrue(row["coupon"])
+        self.assertEqual(row["coupon_reason"], ["text"])
+
     def test_r7_deal_maximum_for_the_whole_deal(self):
         m = G["mod"]
         # a deal price for at most one pack: two packs cost the deal once plus the shelf price once
@@ -1160,6 +1198,14 @@ class Review(unittest.TestCase):
         w = m.World(m.Paths(type("A", (), {"data": G["data"]})()), list(m.DEFAULT_IDS))
         r = dict(w.c["ampm"]["products"]["7290001201589"])
         self.assertEqual(m.count_of(r), 12, r["name"])
+        saved = dict(m._SHARED)
+        try:
+            m._SHARED.clear()
+            m._SHARED["07290001201589"] = [dict(store="shufersal", barcode="7290001201589", name="12 ביצי משק", description="")]
+            self.assertEqual(m.count_of(dict(store="ampm", barcode="7290001201589", name="ביצים ארוזות L", description="")), 12)
+        finally:
+            m._SHARED.clear()
+            m._SHARED.update(saved)
         self.assertIsNone(m.count_of(dict(barcode="7290000000046", store="x", name="מלפפון", description="")))
         blk = line_block(basket_text("eggs", "eggs_L:12u", "pita:10u"), "eggs_L")
         self.assertRegex(blk, r"(?m)^ways AM: 14\.\d\d = 1 × 14\.\d\d = 12 items.*7290001201589")
@@ -1170,8 +1216,14 @@ class Review(unittest.TestCase):
         self.assertNotRegex(pita, r"(?m)^ways AM:.*\b6900\b")
 
     def test_r8_two_updates_at_once(self):
+        def downloads():
+            return sum(v for k, v in State.hits.items() if k.startswith(("/blob/", "/portal/file/d/")))
+        before = downloads()
+        jrun("update", "--store", "SH", "TT", data=tmpdir("alone"))
+        one_run = downloads() - before
         d = tmpdir("together")
         res = {}
+        before = downloads()
 
         def go(i):
             res[i] = run("update", "--store", "SH", "TT", data=d)
@@ -1182,6 +1234,7 @@ class Review(unittest.TestCase):
             self.assertIsNotNone(j, err[-800:])
             self.assertNotIn("Traceback", err)
             self.assertEqual(j["stores"]["tivtaam"]["status"], "OK")
+        self.assertEqual(downloads() - before, one_run)          # the later updates wait, then find every file there
 
 
 class Help(unittest.TestCase):
