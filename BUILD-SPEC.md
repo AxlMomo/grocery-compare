@@ -317,3 +317,15 @@ Products and barcodes change over time, so a confirmed product missing from toda
 - **"Far out of line"** (rule 31) is a first measure (a third or three times the median); it only adds a tag.
 - **Reward types outside the table.** On 15 and 16 December Shufersal, Tiv Taam and AM:PM also used types 0 and 12, and Rami Levy type 9 (thousands of rows, most of them in store-wide deals). They pass through as `unknown`, are counted, and are not computed in `ways`: the agent reads them. Each needs its text checked against its fields before it joins the table.
 - **Schnitzel breading.** A name with "טרי" or "פרוס" is taken as unbreaded; one with neither stays unsure. Whether any fresh schnitzel sold this way is breaded is unchecked.
+
+## Known limits (16 December, can wait)
+
+The third review's own can-wait list did not reach the builder; these are the limits seen while fixing its must-fix items.
+
+- **Wrong sizes in the files.** A size the file gets wrong but within ten times of the line's price per kilo is trusted (Rami Levy toothpaste 7290108353358 "500 ml" at 15.10).
+- **Name sizes** are read only when the file counts items, or when the file's size is out of line; a name that says "8 kg" while the file says 9 kg keeps the file's 9 kg and carries a doubt (laundry powder).
+- **Grams as millilitres** is exact only for water-like foods; oil, honey and toothpaste differ by up to a third.
+- **Deal text sizes and brands** are matched by number and Latin letters only; a Hebrew brand in the text ("סנו", "תנובה") is not checked against the product.
+- **Single items.** "ביחידה בודדת" in a name is not read as a count of one; such a product stays under count unknown.
+- **Tier words** other than פלטינה and פלטינום (gold, VIP) are not yet told apart from product names.
+- **The sweep's** cheaper-product check reads its own sizes and skips products whose count is unknown or that are measured in packs.
