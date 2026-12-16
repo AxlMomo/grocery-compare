@@ -1056,6 +1056,31 @@ class Review(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn("NOT SEARCHED", err)
 
+    def test_r2_pack_counts(self):
+        m = G["mod"]
+        for name, n in (("12 ביצי משק טריות L לסר", 12), ("30ביצי אומגה3 שופרסל", 30), ("ביצים אריזון 12 גדול", 12),
+                        ("10פיתות כוסמין700ג תנעמי", 10), ("מארז פיתות עשירייה", 10), ("פיתות שמינייה אגמי 800 גר", 8),
+                        ("פיתה קמח מלא מארז 100*5ג", 5), ("תה ירוק סיני קלאסי25*1.5", 25), ("חליטת שומר 20 * 2 גרם", 20),
+                        ("תה ירוק לימונית+לואיזה20", 20), ("ש.אשפהXLחזקות 10*2 ניקול", 20), ("שקיות אשפהL+שרוך30י LU", 30),
+                        ("שקיות אשפהSריחניותLU 50", 50), ("טונה ויליגר מי מלח 140ג*4", 4), ("טונה סטארקיסט רבעיות במים", 4),
+                        ("טונה במי מלח4*160ג", 4)):
+            self.assertEqual(m.count_in_text(name), n, name)
+        for name in ("שקיות אשפה 90*75 רמי לוי", "פיתה 99  כוסמין 100%", "תה ירוק אורגני 40 גרם", "מגבות פלא סושי פרמיום 4 שכבות",
+                     "טונה סטארקיסט במים 160 גרם"):
+            self.assertIsNone(m.count_in_text(name), name)
+        # the same barcode's count from another store's name, never for the stores' own short codes
+        w = m.World(m.Paths(type("A", (), {"data": G["data"]})()), list(m.DEFAULT_IDS))
+        r = dict(w.c["ampm"]["products"]["7290001201589"])
+        self.assertEqual(m.count_of(r), 12, r["name"])
+        self.assertIsNone(m.count_of(dict(barcode="7290000000046", store="x", name="מלפפון", description="")))
+        blk = line_block(basket_text("eggs", "eggs_L:12u", "pita:10u"), "eggs_L")
+        self.assertRegex(blk, r"(?m)^ways AM: 14\.\d\d = 1 × 14\.\d\d = 12 items.*7290001201589")
+        pita = line_block(basket_text("pita", "pita:10u"), "pita")
+        cu = re.search(r"(?m)^count unknown AM: (\d+) products.*$", pita)
+        self.assertTrue(cu, pita[-2000:])
+        self.assertIn("6900", cu.group(0))                       # one pita, no count in its name: never assumed to be one
+        self.assertNotRegex(pita, r"(?m)^ways AM:.*\b6900\b")
+
     def test_r8_two_updates_at_once(self):
         d = tmpdir("together")
         res = {}

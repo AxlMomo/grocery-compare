@@ -928,6 +928,8 @@ class World:
                 k = shared_key(r["barcode"])
                 if k:
                     self.shared[k].append(r)
+        _SHARED.clear()
+        _SHARED.update(self.shared)
         self._dix = {}
 
     def deal_index(self, sid):
@@ -1215,32 +1217,75 @@ def check_work(w):
 
 
 # ---------------------------------------------------------------- basket
-COUNT_RE = re.compile(r"(\d+)\s*(?:שקיקים|שקיקי|שקיות|שקיק|שק|ש(?=\s|$|\*|\)|-)|יחידות|יח|גלילים|גלילי|גליל|גל|מעטפות|מעט|פירמידות|ביצים|פחיות)")
-COUNT_WORDS = [(r"שישי(?:י|ה)", 6), (r"רביעי(?:י|ה)|רביעית", 4), (r"שלישי(?:י|ה)", 3), (r"(?<![א-ת])זוג(?![א-ת])", 2)]
-PAIR_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[*xX×]\s*(\d+(?:\.\d+)?)")
+COUNT_RE = re.compile(r"(?<![\d.])(\d+)\s*(?:שקיקים|שקיקי|שקיות|שקיק|שק|ש(?=\s|$|\*|\)|-)|יחידות|יח|י(?![א-ת])|גלילים|גלילי|גליל|גל"
+                      r"|מעטפות|מעט|פירמידות|ביצים|ביצי|פיתות|פחיות)")
+COUNT_WORDS = [(r"עשירי(?:י|ה)|עשירית", 10), (r"שמיני(?:י|ה)|שמינית", 8), (r"שישי(?:י|ה)", 6),
+               (r"רביעי(?:י|ה)|רביעית|רבעי(?:ות|יה|ה)", 4), (r"שלישי(?:י|ה)", 3), (r"(?<![א-ת])זוג(?![א-ת])", 2)]
+PAIR_RE = re.compile(r'(\d+(?:\.\d+)?)\s*(גרם|גר|ג|g|מ"ל|מל)?\s*[*xX×]\s*(\d+(?:\.\d+)?)\s*(גרם|גר|ג|g|מ"ל|מל)?')
+WEIGHT_RE = re.compile(r'\d\s*(?:גרם|גר|ג(?![א-ת])|g\b|ק"ג|קג|מ"ל|מל(?![א-ת])|ליטר)')
+EGG_SIZES = {6, 10, 12, 15, 18, 20, 24, 30}
+_SHARED = {}        # shared barcode -> rows in every store, set by World (rule 15)
+
+
+def count_in_text(t, weight_given=False):
+    """items in a pack (bags, rolls, cans, eggs, pitas), read from one name; None when not stated.
+    weight_given: the name or description states a weight, so a bare number is not read as a count of bags."""
+    if not t:
+        return None
+    t = html.unescape(t)
+    if "טואלט" in t or "מגבות" in t:
+        ms = [int(x) for x in re.findall(r"(?<![\d.])(\d{1,2})(?![\d.%])(?!\s*שכב)", t)]
+        ms = [x for x in ms if 4 <= x <= 64]
+        if ms:
+            return max(ms)
+    m = COUNT_RE.search(t)
+    if m and 1 < int(m.group(1)) <= 500:
+        return int(m.group(1))
+    m = PAIR_RE.search(t)
+    if m:
+        a, ua, b, ub = float(m.group(1)), m.group(2), float(m.group(3)), m.group(4)
+        small, big = min(a, b), max(a, b)
+        if small == int(small) and 1 < small <= 12 and big >= 50:
+            return int(small)                          # "4*160", "140ג*4", "100*5ג": four cans of 160 g
+        if big == int(big) and 10 <= big <= 100 and (small != int(small) or (small <= 3 and (ua or ub))):
+            return int(big)                            # "25*1.5", "20 * 2 גרם": 25 bags of 1.5 g
+        if not (ua or ub) and small == int(small) and big == int(big) and small <= 10 and big <= 50:
+            return int(small * big)                    # "2*10": two rolls of ten bags
+    if "אשפ" in t:                                     # trash bags: a bare number that is not a size
+        for m in re.finditer(r"(?<![\d.*/xX×])(\d{2,3})(?![\d.*/xX×])(?!\s*(?:ליטר|ל(?![א-ת])|ס\"מ|מיקרון))", t):
+            if 10 <= int(m.group(1)) <= 200:
+                return int(m.group(1))
+    if (re.search(r"(?<![א-ת])(?:תה|חליט\w*|חל\.|ח\.)(?![א-ת])|קמומיל", t) and "תפזורת" not in t
+            and not weight_given and not WEIGHT_RE.search(t)):
+        m = re.search(r"(?<![\d.])(\d{2,3})(?![\d.])", t)     # "לימונית+לואיזה20": 20 bags
+        if m and 10 <= int(m.group(1)) <= 100:
+            return int(m.group(1))
+    if "ביצ" in t:
+        for x in re.findall(r"(?<![\d.])(\d{1,2})(?![\d.])", t):
+            if int(x) in EGG_SIZES:
+                return int(x)
+    for word, n in COUNT_WORDS:
+        if re.search(word, t):
+            return n
+    return None
 
 
 def count_of(r):
-    """items in a pack (bags, rolls, cans, eggs), read from the name or description; None when not stated."""
-    for t in (r.get("name"), r.get("description")):
-        if t and ("טואלט" in t or "מגבות" in t):
-            ms = [int(x) for x in re.findall(r"(?<![\d.])(\d{1,2})(?![\d.%])", t)]
-            ms = [x for x in ms if 4 <= x <= 64]
-            if ms:
-                return max(ms)
-        m = COUNT_RE.search(t or "")
-        if m and 1 < int(m.group(1)) <= 500:
-            return int(m.group(1))
-        m = PAIR_RE.search(t or "")
-        if m:
-            a, b = float(m.group(1)), float(m.group(2))
-            small = min(a, b)
-            if small == int(small) and 1 < small <= 12 and max(a, b) >= 50:
-                return int(small)
-    for t in (r.get("name"), r.get("description")):
-        for word, n in COUNT_WORDS:
-            if t and re.search(word, t):
-                return n
+    """items in a pack from the name or description; else from the same barcode's name in another store
+    (never for the stores' own short codes); None when no name states it."""
+    texts = (r.get("name"), r.get("description"))
+    wg = any(t and WEIGHT_RE.search(t) for t in texts)
+    for t in texts:
+        n = count_in_text(t, wg)
+        if n:
+            return n
+    k = shared_key(r.get("barcode") or "")
+    if k and not r["barcode"].lstrip("0").startswith("72900000000"):
+        found = Counter(n for o in _SHARED.get(k, []) if o["store"] != r.get("store")
+                        for t in (o["name"], o["description"])
+                        for n in [count_in_text(t, any(x and WEIGHT_RE.search(x) for x in (o["name"], o["description"])))] if n)
+        if found:
+            return found.most_common(1)[0][0]
     return None
 
 
@@ -1608,7 +1653,10 @@ def cmd_basket(args, paths):
         WL["amount"] = amount["text"]
         WL["amount_kind"] = amount["kind"]
         common = L.get("common_size")
+        cs_m = re.match(r"^(\d+) items$", common or "")
+        multi = bool(cs_m and int(cs_m.group(1)) > 1)       # a product normally sold in multiples: never assume one item
         table, opts, others, wts = [], defaultdict(list), defaultdict(list), defaultdict(list)
+        unknown_count = defaultdict(list)
         for it, cells in rows:
             u = it.get("unsure")
             dtag = doubts.setdefault(it["doubt"], f"D{len(doubts) + 1}") if it.get("doubt") else ""
@@ -1656,6 +1704,9 @@ def cmd_basket(args, paths):
                 elif amount["kind"] in ("kg", "l") and sb and basis == amount["kind"] and plausible(r, med):
                     q = max(1, round(sb * 100))
                 elif amount["kind"] == "units":
+                    if not cnt and multi:
+                        unknown_count[sid].append(f"{r['shelf_price']:.2f} {r['barcode']} {nm}")
+                        continue
                     q = cnt or 1                      # rule 27
                 if not q:
                     continue
@@ -1744,7 +1795,8 @@ def cmd_basket(args, paths):
                                 diff += f"; {cost / (T * s2) - best_pu[0]:+.2f} per {UNIT_EN.get(b2, b2).rstrip('s')}"
                     o.append((cost, f"{txt} ({diff})"))
                 other_ways[sid] = o
-        res.append(dict(line=lid, list=lst, L=L, amount=amount, table=table, ways=ways, other_ways=other_ways, new=new, gone=gone))
+        res.append(dict(line=lid, list=lst, L=L, amount=amount, table=table, ways=ways, other_ways=other_ways, new=new, gone=gone,
+                        unknown_count=unknown_count))
     save_work(paths, work)
 
     # ---- output: a flat table by default, --json for the same content as JSON
@@ -1779,6 +1831,9 @@ def cmd_basket(args, paths):
             body.append(f"{label} {SHORT[sid]}: " + (" || ".join(top) if top else "none from counted products (all unsure, missing, or size unknown)"))
             if x["other_ways"].get(sid):
                 body.append(f"other sizes {SHORT[sid]}: " + " || ".join(f"{c:.2f} = {t}" for c, t in x["other_ways"][sid]))
+            if x["unknown_count"].get(sid):
+                body.append(f"count unknown {SHORT[sid]}: {len(x['unknown_count'][sid])} products whose names give no count, "
+                            "not in the ways (read the size): " + " || ".join(x["unknown_count"][sid]))
         body.append(f"upkeep: {len(x['new'])} new, {len(x['gone'])} gone")
         body += ["NEW " + n for n in x["new"]] + ["GONE " + g for g in x["gone"]]
         n_new += len(x["new"])
@@ -1813,6 +1868,7 @@ def cmd_basket(args, paths):
                                                 for it, st_, c, ct, dt, info in x["table"]],
                                           ways={SHORT[s]: v for s, v in x["ways"].items()},
                                           other_sizes={SHORT[s]: v for s, v in x["other_ways"].items()},
+                                          count_unknown={SHORT[s]: v for s, v in x["unknown_count"].items()},
                                           new=x["new"], gone=x["gone"]) for x in res],
                               doubts={v: k for k, v in doubts.items()},
                               deals={SHORT[s]: dict(book.used[s]) for s in served},
