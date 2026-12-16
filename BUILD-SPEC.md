@@ -336,3 +336,6 @@ Seen in the third review and while fixing its findings.
 - **Common size** of dishwasher tablets and foil is one unit; garlic with no amount becomes 1 kg.
 - **Saved files.** The cache is not checked against files changed later on disk, and `update` does not download a damaged saved file again.
 - **`products WORD --data DIR`** exits 2, and `--json` leaves out whole pieces.
+- **Text sizes meant for another product.** Paprika deal 4702850 is left out because its "180 g" belongs to turmeric and cumin; it is still listed with its text. Hand soap named "3*500" without a unit is not read.
+- **Toilet paper by weight.** "32ג" means 32 rolls but is read as grams when the amount is in kilos. Ask for rolls or packs.
+- **"Could be cheaper"** does not compare grams with millilitres, and can label a product with a wrong file size as cheaper per kilo.
