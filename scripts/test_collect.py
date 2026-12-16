@@ -348,7 +348,7 @@ class Update(unittest.TestCase):
             State.scenario = set()
         s = j["stores"]["shufersal"]
         self.assertNotEqual(s["status"], "FAILED", s["reasons"])
-        self.assertTrue(any("listing again" in x for x in s["log"]), s["log"])
+        self.assertTrue(any("trying again" in x for x in s["log"]), s["log"])
         self.assertEqual(s["product_count"], self.st("shufersal")["product_count"])
 
     def test_05_coupon_deals(self):
@@ -555,7 +555,7 @@ class Update(unittest.TestCase):
         made = os.listdir(tmp)
         self.assertEqual(len(made), 1)
         self.assertTrue(made[0].startswith("grocery-compare-"))
-        self.assertEqual(sorted(os.listdir(os.path.join(tmp, made[0]))), ["cache", "files", "status.json"])
+        self.assertEqual(sorted(os.listdir(os.path.join(tmp, made[0]))), ["cache", "files", "status.json", "update.lock"])
         self.assertEqual(sorted(os.listdir(skill)), ["products.json", "scripts", "stores.json"])
 
 
@@ -992,6 +992,83 @@ class WorkingList(unittest.TestCase):
             os.chmod(p, 0o644)
         self.assertEqual(code, 3)
         self.assertIn("cottage", j["entry"])
+
+
+class Review(unittest.TestCase):
+    """Faults found in review on 16 December; each test fails without its fix."""
+
+    def test_r3_broken_download_true_reason_and_retry(self):
+        orig = globals()["served_bytes"]
+        bomb = (b'<?xml version="1.0"?><!DOCTYPE r [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;">]>'
+                b"<Root><Items><Item><ItemCode>1</ItemCode><ItemPrice>&b;</ItemPrice></Item></Items></Root>")
+        served = Counter()
+
+        def broken(base):
+            served[base] += 1
+            raw = orig(base)
+            if base.startswith("PriceFull7290492000005"):
+                return raw[:len(raw) // 2]                                  # cut short
+            if base.startswith("PriceFull7290873255550"):
+                return gz(bomb)                                              # declares entities
+            if base.startswith("PriceFull7290027600007-002") and served[base] == 1:
+                return raw[:len(raw) // 3]                                   # broken once, fine on the retry
+            return raw
+        d = tmpdir("broken")
+        globals()["served_bytes"] = broken
+        try:
+            code, j, _ = jrun("update", "--store", "AM", "TT", "SO", data=d)
+        finally:
+            globals()["served_bytes"] = orig
+        am, tt, so = j["stores"]["ampm"], j["stores"]["tivtaam"], j["stores"]["shufersal_online"]
+        self.assertEqual(am["status"], "FAILED")
+        self.assertIn("download incomplete", am["reasons"][0])
+        self.assertEqual(tt["status"], "FAILED")
+        self.assertIn("DTD or entities", tt["reasons"][0])
+        self.assertEqual(so["status"], "OK", so["reasons"])
+        self.assertTrue(any("trying again" in x for x in so["log"]), so["log"])
+        code, j, _ = jrun("update", "--store", "AM", data=d)              # the same folder recovers once the file is whole
+        self.assertEqual(j["stores"]["ampm"]["status"], "OK", j["stores"]["ampm"]["reasons"])
+
+    def test_r4_nothing_searched_is_not_success(self):
+        d = tmpdir("nothing")
+        State.scenario = {"refuse_doralon"}
+        try:
+            jrun("update", "--store", "AM", data=d)
+        finally:
+            State.scenario = set()
+        code, j, err = jrun("barcode", "40363", "--store", "AM", data=d)
+        self.assertEqual(code, 1)
+        self.assertIn("NOT SEARCHED: AM", err)
+        self.assertEqual(j["not_searched"], ["AM"])
+        code, j, err = jrun("search", "מלפפון", data=d)
+        self.assertEqual(code, 1)
+        code, out, err, j = run("basket", "none", "cottage:1", data=d)
+        self.assertEqual(code, 1, out)
+        self.assertIn("no store could be used", j["error"])
+        jrun("list", "start", "none2", "x=word", data=d)
+        code, j, _ = jrun("list", "check", "--basket", "none2", data=d)
+        self.assertEqual(code, 1)
+        self.assertTrue(any("no store could be searched" in f for f in j["failures"]))
+        code, j, _ = jrun("list", "total", "--basket", "none2", data=d)
+        self.assertEqual(code, 1)
+        # some stores searched: exit 0, and the missing one is named
+        code, j, err = jrun("barcode", "7290000041445", "--store", "SH", "AM")
+        self.assertEqual(code, 0)
+        self.assertNotIn("NOT SEARCHED", err)
+
+    def test_r8_two_updates_at_once(self):
+        d = tmpdir("together")
+        res = {}
+
+        def go(i):
+            res[i] = run("update", "--store", "SH", "TT", data=d)
+        th = [threading.Thread(target=go, args=(i,)) for i in range(3)]
+        [t.start() for t in th]
+        [t.join() for t in th]
+        for i, (code, out, err, j) in res.items():
+            self.assertIsNotNone(j, err[-800:])
+            self.assertNotIn("Traceback", err)
+            self.assertEqual(j["stores"]["tivtaam"]["status"], "OK")
 
 
 class Help(unittest.TestCase):

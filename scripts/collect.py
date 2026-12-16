@@ -31,8 +31,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+import xml.parsers.expat
 import zipfile
 import zlib
+try:
+    import fcntl                     # Unix: one update at a time per data folder
+except ImportError:                  # pragma: no cover
+    fcntl = None
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
@@ -256,9 +261,14 @@ def unpack(raw):
     """Rule 24: the format comes from the first bytes, never from the name. Sizes are capped."""
     if raw[:2] == b"\x1f\x8b":
         d = zlib.decompressobj(16 + zlib.MAX_WBITS)
-        data = d.decompress(raw, MAX_XML + 1)
+        try:
+            data = d.decompress(raw, MAX_XML + 1)
+        except zlib.error as e:
+            raise FetchError(f"broken gzip file: {e}")
         if len(data) > MAX_XML:
             raise FetchError("file larger than the size limit after decompression: refused")
+        if not d.eof:
+            raise FetchError(f"download incomplete: the gzip file ends early ({len(raw)} bytes received)")
         return data
     if raw[:2] == b"PK":
         try:
@@ -270,8 +280,11 @@ def unpack(raw):
             raise FetchError("empty ZIP archive")
         if members[0].file_size > MAX_XML:
             raise FetchError("ZIP member larger than the size limit: refused")
-        with z.open(members[0]) as f:      # read in memory; the member's name is never used as a path
-            data = f.read(MAX_XML + 1)
+        try:
+            with z.open(members[0]) as f:      # read in memory; the member's name is never used as a path
+                data = f.read(MAX_XML + 1)
+        except (zipfile.BadZipFile, zlib.error, EOFError) as e:
+            raise FetchError(f"broken ZIP archive: {e}")
         if len(data) > MAX_XML:
             raise FetchError("ZIP member larger than the size limit: refused")
         return data
@@ -323,15 +336,29 @@ class Downloader:
         return ln in self.manifest and os.path.exists(os.path.join(self.dir, ln))
 
     def save(self, f, raw):
+        """Records a file only when it decompresses and parses; anything else raises FetchError with the true reason."""
         data = unpack(raw)
+        try:
+            check_xml(data)
+        except (ValueError, xml.parsers.expat.ExpatError) as e:
+            raise FetchError(f"unreadable XML ({len(raw)} bytes received): {e}")
         ln = self.local_name(f)
-        tmp = os.path.join(self.dir, ln + ".tmp")
-        with open(tmp, "wb") as fh:
-            fh.write(data)
-        os.replace(tmp, os.path.join(self.dir, ln))
+        write_atomic(os.path.join(self.dir, ln), data)
         self.manifest[ln] = dict(name=f["name"], type=f["type"], ts=f["ts"], chain=f["chain"], sub=f["sub"], store=f["store"],
                                  downloaded=israel_now().isoformat(timespec="seconds"), bytes=len(raw))
-        json.dump(self.manifest, open(self.manifest_path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        write_atomic(self.manifest_path, json.dumps(self.manifest, ensure_ascii=False, indent=1).encode("utf-8"))
+
+    def get(self, f, attempts):
+        """Download and record one file; each attempt is a function returning the raw bytes. The last error is raised."""
+        for n, attempt in enumerate(attempts, 1):
+            try:
+                self.save(f, attempt())
+                return
+            except FetchError as e:
+                if n == len(attempts):
+                    raise
+                self.log.append(f"{f['name']}: {e}; trying again")
+                time.sleep(float(os.environ.get("GROCERY_COMPARE_RETRY_WAIT", "2")))
 
     def run(self):
         kind = self.st["source"]
@@ -375,20 +402,15 @@ class Downloader:
                 continue
             listed += files
             for f in [x for x in pick(files) if not self.have(x)]:
+                def relisted(f=f, cat=cat):    # an expired link or a broken file: list again, download the new link
+                    g = {x["name"].lower(): x for x in self.shufersal_list(opener, cat)}.get(f["name"].lower())
+                    if not g:
+                        raise FetchError("the file is no longer listed")
+                    return http_get(opener, g["link"])[0]
                 try:
-                    raw, _ = http_get(opener, f["link"])
-                except FetchError as e:     # an expired link: list again and download the new link once
-                    self.log.append(f"{f['name']}: {e}; listing again")
-                    try:
-                        again = {x["name"].lower(): x for x in self.shufersal_list(opener, cat)}
-                        g = again.get(f["name"].lower())
-                        if not g:
-                            raise FetchError("the file is no longer listed")
-                        raw, _ = http_get(opener, g["link"])
-                    except FetchError as e2:
-                        problems.append((typ, f"{f['name']}: {e2}"))
-                        continue
-                self.save(f, raw)
+                    self.get(f, [lambda f=f: http_get(opener, f["link"])[0], relisted])
+                except FetchError as e:
+                    problems.append((typ, f"{f['name']}: {e}"))
         return listed, problems
 
     # -- the shared portal (rule 23)
@@ -423,9 +445,9 @@ class Downloader:
         listed = chain_files(self.st, names)
         problems = []
         for f in [x for x in pick(listed) if not self.have(x)]:
+            url = base + "/file/d/" + urllib.parse.quote(f["name"])
             try:
-                raw, _ = fetch(opener, base + "/file/d/" + urllib.parse.quote(f["name"]))
-                self.save(f, raw)
+                self.get(f, [lambda url=url: http_get(opener, url)[0]] * 2)
             except FetchError as e:
                 problems.append((f["type"], f"{f['name']}: {e}"))
         return listed, problems
@@ -444,18 +466,41 @@ class Downloader:
         listed = chain_files(self.st, names)
         problems = []
         for f in [x for x in pick(listed) if not self.have(x)]:
+            url = f"{base}/{folder}/{urllib.parse.quote(f['name'])}"
             try:
-                raw, _ = fetch(opener, f"{base}/{folder}/{urllib.parse.quote(f['name'])}")
-                self.save(f, raw)
+                self.get(f, [lambda url=url: http_get(opener, url)[0]] * 2)
             except FetchError as e:
                 problems.append((f["type"], f"{f['name']}: {e}"))
         return listed, problems
 
 
 # ---------------------------------------------------------------- parsing
+def write_atomic(path, data):
+    """Write through a temporary file unique to this process, then rename: two runs never share a temporary name."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".part-")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def check_xml(b):
+    """Parse without building a tree: the whole file must be well-formed, with no DTD or entities."""
+    p = xml.parsers.expat.ParserCreate()
+    p.Parse(xml_text(b).encode("utf-8"), True)
+
+
 def load_xml(path):
     with open(path, "rb") as fh:
         b = fh.read(MAX_XML + 1)
+    return ET.fromstring(xml_text(b))
+
+
+def xml_text(b):
     if len(b) > MAX_XML:
         raise ValueError("file larger than the size limit")
     if b[:2] in (b"\xff\xfe", b"\xfe\xff"):
@@ -465,8 +510,7 @@ def load_xml(path):
     low = t[:200000].lower()
     if "<!doctype" in low or "<!entity" in low or "<!entity" in t.lower():
         raise ValueError("refused: the file declares a DTD or entities")
-    t = re.sub(r"^\s*<\?xml[^>]*\?>", "", t.lstrip("﻿"))
-    return ET.fromstring(t)
+    return re.sub(r"^\s*<\?xml[^>]*\?>", "", t.lstrip("﻿"))
 
 
 def kids(el):
@@ -710,7 +754,7 @@ def update_store(paths, st, prev):
     prods, deals, info = build(st, dl.dir)
     full_price = [a for a in info["applied"] if a["type"] == "pricefull"]
     if not full_price:
-        why = "; ".join(p for _, p in problems) or "no full price file listed for this store"
+        why = "; ".join([p for _, p in problems] + info["reasons"]) or "no full price file listed for this store"
         return dict(store=st["id"], name=st["name"], status="FAILED", reasons=[why], as_of="", product_count=0,
                     expected_products=st.get("expected_products"), log=log)
     for typ, p in problems:
@@ -750,10 +794,8 @@ def update_store(paths, st, prev):
         reasons.insert(0, f"newest full price file is from {full_day[:4]}-{full_day[4:6]}-{full_day[6:]}")
     cache = dict(store=st["id"], products=prods, deals=deals, built=today())
     os.makedirs(paths.cache, exist_ok=True)
-    tmp = os.path.join(paths.cache, st["id"] + ".json.tmp")
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(cache, fh, ensure_ascii=False, separators=(",", ":"))
-    os.replace(tmp, os.path.join(paths.cache, st["id"] + ".json"))
+    write_atomic(os.path.join(paths.cache, st["id"] + ".json"),
+                 json.dumps(cache, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
     return dict(
         store=st["id"], name=st["name"], short=st["short"], status=status, reasons=reasons,
         as_of=max(a["time"] for a in info["applied"]),
@@ -768,6 +810,9 @@ def update_store(paths, st, prev):
 
 def cmd_update(args, paths):
     ids = store_ids(args.store)
+    lock = open(os.path.join(paths.root, "update.lock"), "a")
+    if fcntl:
+        fcntl.flock(lock, fcntl.LOCK_EX)   # a second update in the same folder waits for the first
     last = read_status(paths)
     prev = last.get("stores", {})
     res, blocked = {}, {}
@@ -789,7 +834,7 @@ def cmd_update(args, paths):
         doc["blocked"] = dict(hosts=sorted(blocked), allow=hosts,
                               message=f"Blocked by this computer's network settings: {', '.join(sorted(blocked))}. "
                                       f"Allow these hosts, then run update again: {', '.join(hosts)}.")
-    json.dump(doc, open(paths.status, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    write_atomic(paths.status, json.dumps(doc, ensure_ascii=False, indent=1).encode("utf-8"))
     code = 4 if blocked else (0 if all(res[k]["status"] == "OK" for k in ids) else 1)
     line = "count: " + str(len(res)) + " stores; " + ", ".join(f"{SHORT[k]} {v['status']} {v.get('product_count', 0)} products"
                                                              + ("" if k in ids else " (earlier today)") for k, v in res.items())
@@ -932,7 +977,18 @@ class World:
         return r
 
     def meta(self):
-        return dict(stores=self.brief, not_served=self.refused)
+        return dict(stores=self.brief, not_served=self.refused, searched=[SHORT[s] for s in self.brief],
+                    not_searched=[SHORT[s] for s in self.refused])
+
+    def done(self, obj, line):
+        """A lookup's output. Stores that could not be searched are named, so "not found" is never "not searched";
+        when no store could be searched at all, the exit code is 1."""
+        if self.refused:
+            line += "; NOT SEARCHED: " + ", ".join(f"{SHORT[s]} ({why.split(':')[0]})" for s, why in self.refused.items())
+        if not self.brief:
+            obj["error"] = "no store could be searched: run `collect.py update` and read each store's status"
+            out(obj, line + "; nothing was searched", 1)
+        out(obj, line)
 
 
 def text_of(r):
@@ -1109,6 +1165,9 @@ def check_work(w):
     """Rule 29: every test from the first call."""
     fails = []
     served = w["stores"]
+    if not served:
+        fails.append("no store could be searched for this basket: nothing to choose or add up "
+                     f"({'; '.join(f'{k} {v}' for k, v in w.get('left_out', {}).items()) or 'no store'})")
     for lid, L in w["lines"].items():
         for key, p in L["products"].items():
             if p["store"] not in served:
@@ -1483,6 +1542,9 @@ def cmd_basket(args, paths):
     served = [s for s in ids if s in w_.c and s not in skip]
     left_out = {s: "skipped (--skip)" for s in skip if s in ids}
     left_out.update({s: why for s, why in w_.refused.items()})
+    if not served:
+        die("no store could be used for this basket: " + "; ".join(f"{SHORT[s]} {why}" for s, why in left_out.items()), 1,
+            left_out=left_out)
     book = DealBook(w_, clubs, args.coupons)
     work = new_work(args.name, {lid: doc["lists"][lst]["name"] for lid, (lst, a) in lines.items()}, served, left_out)
     tagdef = doc.get("tags", {})
@@ -2067,7 +2129,7 @@ def cmd_search(args, paths):
             if r["store"] in wk["stores"]:
                 add_product(L, r, args.by, [d["id"] for d in r["deals"]])
         save_work(paths, wk)
-    out(dict(command="search", words=args.words, all=args.all, not_words=args.not_ or [], count=len(res), count_per_store=dict(per),
+    w.done(dict(command="search", words=args.words, all=args.all, not_words=args.not_ or [], count=len(res), count_per_store=dict(per),
              written_to_line=args.line, **w.meta(), products=res),
         f"count: {len(res)} products ({', '.join(f'{k} {v}' for k, v in per.items()) or 'none'})"
         + (f"; written to line {args.line} as {args.by}" if args.line else ""))
@@ -2079,7 +2141,7 @@ def cmd_barcode(args, paths):
     want = {p.lstrip("0") for p in args.codes}
     res = [w.with_same(r) for sid in ids if sid in w.brief for r in w.c[sid]["products"].values() if r["barcode"].lstrip("0") in want]
     found = {(r["barcode"].lstrip("0")) for r in res}
-    out(dict(command="barcode", codes=args.codes, count=len(res), not_found=[p for p in args.codes if p.lstrip("0") not in found],
+    w.done(dict(command="barcode", codes=args.codes, count=len(res), not_found=[p for p in args.codes if p.lstrip("0") not in found],
              **w.meta(), products=res), f"count: {len(res)} products")
 
 
@@ -2087,7 +2149,7 @@ def cmd_weighed(args, paths):
     ids = store_ids(args.store)
     w = World(paths, ids)
     res = [w.with_same(r) for sid in ids if sid in w.brief for r in w.c[sid]["products"].values() if r["sold_by_weight"]]
-    out(dict(command="weighed", count=len(res), price_unit="NIS per kilo", **w.meta(), products=res), f"count: {len(res)} products sold by weight")
+    w.done(dict(command="weighed", count=len(res), price_unit="NIS per kilo", **w.meta(), products=res), f"count: {len(res)} products sold by weight")
 
 
 def cmd_deals(args, paths):
@@ -2117,7 +2179,7 @@ def cmd_deals(args, paths):
             dd.update(product_count=n, group_count=len(dd["groups"]))
             res.append(dd)
     per = Counter(SHORT[d["store"]] for d in res)
-    out(dict(command="deals", ids=args.id, count=len(res), count_per_store=dict(per), **w.meta(), deals=res),
+    w.done(dict(command="deals", ids=args.id, count=len(res), count_per_store=dict(per), **w.meta(), deals=res),
         f"count: {len(res)} deals ({', '.join(f'{k} {v}' for k, v in per.items()) or 'none'})")
 
 
@@ -2139,7 +2201,7 @@ def cmd_clubs(args, paths):
                                     deals=v, use=f"--clubs {SID[sid]['chain_key']}:{k}") for k, v in sorted(cl.items())],
                         club_words_in_deal_text={k: v for k, v in by_text.items()})
     n = sum(v["count"] for v in res.values())
-    out(dict(command="clubs", count=n, **w.meta(), clubs_by_store=res), f"count: {n} club ids across {len(res)} stores")
+    w.done(dict(command="clubs", count=n, **w.meta(), clubs_by_store=res), f"count: {n} club ids across {len(res)} stores")
 
 
 # ---------------------------------------------------------------- command line
