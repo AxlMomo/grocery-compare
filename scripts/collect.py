@@ -1300,6 +1300,12 @@ def reward_short(meaning, raw):
         return "price for min qty (RL)"
     if meaning.startswith("percent off: price 0"):
         return "percent off (RL, price 0)"
+    if meaning.startswith("condition"):
+        return "condition (buy at shelf price)"
+    if meaning.startswith("A+B gift"):
+        return "A+B gift (RL)"
+    if meaning.startswith("row of a store-wide"):
+        return "store-wide deal row"
     return REWARD_SHORT.get(meaning, meaning[:40])
 
 
@@ -1379,7 +1385,7 @@ class DealBook:
         if d["coupon"]:
             extra.append("coupon")
         if len(d["groups"]) > 1:
-            extra.append(f"{len(d['groups'])} groups (condition and reward): not computed, read it")
+            extra.append(f"{len(d['groups'])} groups (condition and reward)")
         return f'"{d["text"]}" ends {d["end_date"]} | ' + " / ".join(gs) + (" | " + "; ".join(extra) if extra else "")
 
     def name(self, sid, did):
@@ -1414,34 +1420,81 @@ def deal_active(d):
     return not (s and s > t) and not (e and e < t)
 
 
-def deal_terms(book, sid, r, did):
-    """(meaning, min, max, price, rate) of a usable single-group deal for this product, or None."""
+TEXT_PLUS = re.compile(r"(?<![\d.*])(\d+)\s*\+\s*(\d+)(?![\d.*])")
+TEXT_SECOND = re.compile(r"השני(?:יה|ה)?\s*ב[-\s]*(\d+(?:\.\d+)?)\s*%")
+PER_MEANINGS = ("N for total price", "price for min qty (RL)", "unit price", "percent off")
+
+
+def deal_plan(book, sid, r, did):
+    """How a usable deal prices this product. None: not a usable deal (a store note, club or coupon, filed elsewhere).
+    A dict: kind 'per' (one group: meaning, M, X, P, R, weighted) or kind 'set' (buy A, get B at R% off, X).
+    A string: why it is not computed; the agent reads the deal."""
     if book.kind(sid, did)["kind"] != "usable":
         return None
     d = book.w_.c[sid]["deals"][did]
-    if len(d["groups"]) != 1 or not deal_active(d):
-        return None
-    rows = [i for i in d["groups"][0]["items"] if i["barcode"].lstrip("0") == r["barcode"].lstrip("0")]
-    if not rows:
-        return None
-    i = rows[0]
+    t = today()
+    if d["start_date"] and d["start_date"].replace("-", "") > t:
+        return f"starts {d['start_date']}"
+    if d["end_date"] and d["end_date"].replace("-", "") < t:
+        return f"ended {d['end_date']}"
+    code = r["barcode"].lstrip("0")
+    rows = [[i for i in g["items"] if i["barcode"].lstrip("0") == code] for g in d["groups"]]
     rm = CFG["reward_meaning"].get(SID[sid]["chain_key"], {})
-    mean = reward_short(rm.get(i["reward_type"], "unknown"), i["reward_type"])
-    if mean.startswith("unknown"):
-        return None                       # unclear meaning: the agent reads it
-    return mean, num(i["min_qty"]) or 1, num(i["max_qty"]) or 0, num(i["discounted_price"]) or 0, num(i["discount_rate"]) or 0, i["weighted"] == "1"
+    text = d["text"]
+    if len(rows) == 1:
+        if not rows[0]:
+            return "this product has no row in the deal"
+        i = rows[0][0]
+        M, X = num(i["min_qty"]) or 1, num(i["max_qty"]) or 0
+        if rm.get(i["reward_type"], "").startswith("A+B gift"):
+            m = TEXT_PLUS.search(text)
+            if m and int(m.group(1)) + int(m.group(2)) == M and i["weighted"] != "1":
+                return dict(kind="set", buy=int(m.group(1)), get=int(m.group(2)), rate=100.0, X=X)
+            return f"reward type {i['reward_type']}: the text does not state A+B with A+B = the minimum {M:g}"
+        mean = reward_short(rm.get(i["reward_type"], "unknown"), i["reward_type"])
+        if not mean.startswith(PER_MEANINGS):
+            return f"reward type {i['reward_type']} ({mean}) is not computed"
+        return dict(kind="per", mean=mean, M=M, X=X, P=num(i["discounted_price"]) or 0, R=num(i["discount_rate"]) or 0,
+                    weighted=i["weighted"] == "1")
+    if len(rows) != 2:
+        return f"{len(rows)} groups are not computed"
+    if not rows[0] or not rows[1]:
+        return "this product is in one group only: the deal needs other products"
+    c, w = rows[0][0], rows[1][0]
+    if c["reward_type"] != "0" or any(g["min_spend"] and num(g["min_spend"]) for g in d["groups"]):
+        return "the first group is not a plain condition (a minimum spend or a priced condition)"
+    if c["weighted"] == "1" or w["weighted"] == "1":
+        return "quantities in kilos: not computed"
+    A, B, R = num(c["min_qty"]) or 1, num(w["min_qty"]) or 1, num(w["discount_rate"]) or 0
+    if A != int(A) or B != int(B) or not 0 < R <= 100:
+        return "the reward fields are not a whole quantity with a discount rate"
+    m, m2 = TEXT_PLUS.search(text), TEXT_SECOND.search(text)
+    if m:
+        ok = (int(m.group(1)), int(m.group(2)), 100.0) == (A, B, R)
+    elif m2:
+        ok = (A, B) == (1, 1) and abs(R - float(m2.group(1))) < 0.01
+    else:
+        return "the text states neither A+B nor 'the second at X%'"
+    if not ok:
+        return f"the text and the fields disagree (fields: buy {A:g}, then {B:g} at {R:g}% off)"
+    return dict(kind="set", buy=int(A), get=int(B), rate=R, X=num(w["max_qty"]) or num(c["max_qty"]) or 0)
 
 
-def weight_deals(book, sid, r, kg):
-    """per-kilo deals on a by-weight product, counted only when the amount reaches their minimum (rule 19)."""
+def weight_deals(book, sid, r, kg, skipped):
+    """per-kilo deals on a by-weight product, counted only when the amount reaches their minimum (rule 19).
+    Deals not computed go into skipped {deal id: reason}."""
     res = []
     shelf = r["shelf_price"]
     for did in book.w_.deals_for(sid, r["barcode"]):
-        t = deal_terms(book, sid, r, did)
-        if not t:
+        t = deal_plan(book, sid, r, did)
+        if t is None:
             continue
-        mean, M, X, P, R, _ = t
+        if isinstance(t, str) or t["kind"] != "per":
+            skipped[did] = t if isinstance(t, str) else "buy-some-get-some on a product sold by weight: not computed"
+            continue
+        mean, M, P, R = t["mean"], t["M"], t["P"], t["R"]
         if kg + 1e-9 < M:
+            skipped[did] = f"needs at least {M:g} kg"
             continue
         if mean in ("N for total price", "price for min qty (RL)") and P > 0:
             per = P / M if M > 1 else P
@@ -1450,25 +1503,43 @@ def weight_deals(book, sid, r, kg):
         elif mean.startswith("percent off") and R > 0:
             per = shelf * (1 - R / 100)
         else:
+            skipped[did] = "no price or rate in the deal row"
             continue
         if per < shelf:
             res.append((round(per * kg, 2), f"{kg:g} kg × {per:.2f} (deal, min {M:g} kg)", book.name(sid, did)))
+        else:
+            skipped[did] = f"deal price {per:.2f} per kg is not below the shelf price {shelf:.2f}"
     return res
 
 
-def deal_sets(book, sid, r):
-    """usable single-group deals on a packed product as buyable sets: (packs per set, set price, label, most sets)."""
+def deal_sets(book, sid, r, skipped):
+    """usable deals on a packed product as buyable sets: (packs per set, set price, label, most sets, deal id).
+    A deal's maximum quantity limits the whole deal. Deals not computed go into skipped {deal id: reason}."""
     res = []
     shelf = r["shelf_price"]
     for did in book.w_.deals_for(sid, r["barcode"]):
-        t = deal_terms(book, sid, r, did)
-        if not t or t[5]:
+        t = deal_plan(book, sid, r, did)
+        if t is None:
             continue
-        mean, M, X, P, R, _ = t
-        M = max(int(round(M)), 1)
+        if isinstance(t, str):
+            skipped[did] = t
+            continue
         ref = book.name(sid, did)
+        X = t["X"]
+        if t["kind"] == "set":
+            A, B, R = t["buy"], t["get"], t["rate"]
+            M = A + B
+            setp = A * shelf + B * shelf * (1 - R / 100)
+            lab = f"({A}+{B}" + ("" if R == 100 else f" at {R:g}% off") + f") [{ref}]"
+            res.append((M, round(setp, 2), lab, int(X // M) if X else None, did))
+            continue
+        if t["weighted"]:
+            skipped[did] = "quantities in kilos on a packed product"
+            continue
+        mean, M, P, R = t["mean"], max(int(round(t["M"])), 1), t["P"], t["R"]
         if mean in ("N for total price", "price for min qty (RL)") and P > 0:
             if (M == 1 and P >= shelf) or (M > 1 and P >= M * shelf):
+                skipped[did] = f"deal price {P:.2f} for {M} is not below the shelf price {shelf:.2f} each"
                 continue
             setp = P
             lab = f"({M} for {P:.2f}) [{ref}]" if M > 1 else f"{P:.2f} [{ref}, shelf {shelf:.2f}]"
@@ -1477,9 +1548,23 @@ def deal_sets(book, sid, r):
         elif mean.startswith("percent off") and R > 0:
             setp, lab = round(shelf * (1 - R / 100) * M, 2), f"({M} × {shelf:.2f} − {R:g}%) [{ref}]"
         else:
+            skipped[did] = (f"deal unit price {P:.2f} is not below the shelf price {shelf:.2f}" if mean == "unit price" and P
+                            else "no price or rate in the deal row")
             continue
-        res.append((M, round(setp, 2), lab, int(X // M) if X else None))
+        res.append((M, round(setp, 2), lab, int(X // M) if X else None, did))
     return res
+
+
+def mix_pool(pool):
+    """A deal's maximum quantity is for the whole deal, not for each product. In a mix of products, a limited deal
+    keeps the sets of one product only (the cheapest per step), so the mix never uses more than the deal allows.
+    pool rows: (step size, cost, label, code, name, most uses, row, deal id)."""
+    keep = {}
+    for o in pool:
+        if o[7] and o[5]:
+            if o[7] not in keep or o[1] / o[0] < keep[o[7]][1] / keep[o[7]][0]:
+                keep[o[7]] = o
+    return [o for o in pool if not (o[7] and o[5]) or keep[o[7]] is o]
 
 
 def cheapest_mix(opts, T):
@@ -1657,6 +1742,7 @@ def cmd_basket(args, paths):
         multi = bool(cs_m and int(cs_m.group(1)) > 1)       # a product normally sold in multiples: never assume one item
         table, opts, others, wts = [], defaultdict(list), defaultdict(list), defaultdict(list)
         unknown_count = defaultdict(list)
+        skipped = defaultdict(dict)          # store -> deal id -> why the ways do not compute it
         for it, cells in rows:
             u = it.get("unsure")
             dtag = doubts.setdefault(it["doubt"], f"D{len(doubts) + 1}") if it.get("doubt") else ""
@@ -1694,7 +1780,7 @@ def cmd_basket(args, paths):
                     if amount["kind"] == "kg":
                         a = amount["value"]
                         wts[sid].append((round(r["shelf_price"] * a, 2), f"{a:g} kg × {r['shelf_price']:.2f} {r['barcode']} {nm}"))
-                        for cost, calc, ref in weight_deals(book, sid, r, a):
+                        for cost, calc, ref in weight_deals(book, sid, r, a, skipped[sid]):
                             wts[sid].append((cost, f"{calc} [{ref}] {r['barcode']} {nm}"))
                     continue
                 sb, basis = size_in_basis(r)
@@ -1715,9 +1801,9 @@ def cmd_basket(args, paths):
                 target = opts
                 if amount["kind"] == "pack" and is_common(r, common) is False:
                     target = others
-                target[sid].append((q, r["shelf_price"], f"{r['shelf_price']:.2f}", r["barcode"], nm, None, r))
-                for M, setp, lab, lim in deal_sets(book, sid, r):
-                    target[sid].append((q * M, setp, lab, r["barcode"], nm, lim, r))
+                target[sid].append((q, r["shelf_price"], f"{r['shelf_price']:.2f}", r["barcode"], nm, None, r, None))
+                for M, setp, lab, lim, did in deal_sets(book, sid, r, skipped[sid]):
+                    target[sid].append((q * M, setp, lab, r["barcode"], nm, lim, r, did))
             size_txt = it.get("size", "")
             if cells and all(not r["sold_by_weight"] and r.get("price_per") is not None and not plausible(r, med) for r in cells.values()):
                 size_txt = f"unknown (file: {size_txt})"
@@ -1763,7 +1849,7 @@ def cmd_basket(args, paths):
                 by_code[o[3]].append(o[:6])
             singles = [x for x in (cheapest_mix(oo, T) for oo in by_code.values()) if x]
             fs = sorted(fmt(x) for x in singles)
-            mix = cheapest_mix([o[:6] for o in pool], T)
+            mix = cheapest_mix([o[:6] for o in mix_pool(pool)], T)
             found = []
             if mix and len({p[2] for p in mix[2]}) > 1 and (not fs or mix[0] < fs[0][0] - 0.005):
                 found.append((mix[0], "MIX " + fmt(mix)[1]))
@@ -1795,8 +1881,13 @@ def cmd_basket(args, paths):
                                 diff += f"; {cost / (T * s2) - best_pu[0]:+.2f} per {UNIT_EN.get(b2, b2).rstrip('s')}"
                     o.append((cost, f"{txt} ({diff})"))
                 other_ways[sid] = o
+        for sid in served:                   # a deal computed for one product of the line is not listed as skipped
+            for o in opts[sid] + others[sid]:
+                skipped[sid].pop(o[7], None)
+        not_computed = {sid: [(book.name(sid, did), book.w_.c[sid]["deals"][did]["text"], why) for did, why in skipped[sid].items()]
+                        for sid in served if skipped[sid]}
         res.append(dict(line=lid, list=lst, L=L, amount=amount, table=table, ways=ways, other_ways=other_ways, new=new, gone=gone,
-                        unknown_count=unknown_count))
+                        unknown_count=unknown_count, not_computed=not_computed))
     save_work(paths, work)
 
     # ---- output: a flat table by default, --json for the same content as JSON
@@ -1831,6 +1922,10 @@ def cmd_basket(args, paths):
             body.append(f"{label} {SHORT[sid]}: " + (" || ".join(top) if top else "none from counted products (all unsure, missing, or size unknown)"))
             if x["other_ways"].get(sid):
                 body.append(f"other sizes {SHORT[sid]}: " + " || ".join(f"{c:.2f} = {t}" for c, t in x["other_ways"][sid]))
+            if x["not_computed"].get(sid):
+                nc = x["not_computed"][sid]
+                body.append(f"deals not in the ways {SHORT[sid]}: {len(nc)}, read them: "
+                            + " || ".join(f'{ref} "{txt}" ({why})' for ref, txt, why in nc))
             if x["unknown_count"].get(sid):
                 body.append(f"count unknown {SHORT[sid]}: {len(x['unknown_count'][sid])} products whose names give no count, "
                             "not in the ways (read the size): " + " || ".join(x["unknown_count"][sid]))
@@ -1869,6 +1964,8 @@ def cmd_basket(args, paths):
                                           ways={SHORT[s]: v for s, v in x["ways"].items()},
                                           other_sizes={SHORT[s]: v for s, v in x["other_ways"].items()},
                                           count_unknown={SHORT[s]: v for s, v in x["unknown_count"].items()},
+                                          deals_not_in_ways={SHORT[s]: [dict(ref=a, text=b, reason=c) for a, b, c in v]
+                                                             for s, v in x["not_computed"].items()},
                                           new=x["new"], gone=x["gone"]) for x in res],
                               doubts={v: k for k, v in doubts.items()},
                               deals={SHORT[s]: dict(book.used[s]) for s in served},

@@ -1056,6 +1056,58 @@ class Review(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn("NOT SEARCHED", err)
 
+    def fake_book(self, sid, deal, products=()):
+        m = G["mod"]
+        w = type("W", (), {})()
+        w.c = {sid: dict(deals={deal["id"]: deal}, products={r["barcode"]: r for r in products})}
+        w.deals_for = lambda s, code: [deal["id"]]
+        return m.DealBook(w, {}, False)
+
+    @staticmethod
+    def deal(did, text, groups, **kw):
+        d = dict(id=did, text=text, remarks="", start_date="2026-12-01", end_date="2026-12-31", club_deal=False, coupon=False,
+                 club_ids=["0"], club_names=[""], club_text=[], start_hour="", end_hour="", days="", redemption_limit="")
+        d.update(kw)
+        d["groups"] = [dict(group_id=str(n + 1), min_spend="", discount_type="",
+                            items=[dict(dict(barcode="7290000000017", reward_type="1", min_qty="1", max_qty="", discount_rate="",
+                                             discounted_price="", weighted="0"), **row) for row in g]) for n, g in enumerate(groups)]
+        return d
+
+    def test_r1_condition_and_reward_deals(self):
+        m = G["mod"]
+        # 1+1 at Shufersal Online (deal 4710909): two 100 g packs for 8.90, not 15.00
+        blk = line_block(basket_text("coffee", "turkish_coffee:2"), "turkish_coffee")
+        self.assertRegex(blk, r"(?m)^ways \(common size\) SO: 8\.90 = 1 × \(1\+1\) \[SO\d+\] = 2 packs \| 7290001648155 ")
+        prod = dict(barcode="7290000000017", shelf_price=10.0, sold_by_weight=False, name="x", description="")
+        # second at 50%
+        d = self.deal("1", "גאודה השני ב 50%", [[dict(reward_type="0")], [dict(reward_type="10", discount_rate="50")]])
+        b = self.fake_book("tivtaam", d, [prod])
+        self.assertEqual(m.deal_sets(b, "tivtaam", prod, {})[0][:2], (2, 15.0))
+        # text and fields disagree: not computed, with the reason
+        d = self.deal("2", "1+1 שמפו", [[dict(reward_type="0")], [dict(reward_type="10", discount_rate="50")]])
+        sk = {}
+        self.assertEqual(m.deal_sets(self.fake_book("shufersal", d, [prod]), "shufersal", prod, sk), [])
+        self.assertIn("disagree", sk["2"])
+        # Rami Levy type 9: "2+1" with minimum 3 is three packs for the price of two; a text without A+B is not computed
+        d = self.deal("3", "צלחות רטרו 2+1 מתנה", [[dict(reward_type="9", min_qty="3", discounted_price="0")]])
+        self.assertEqual(m.deal_sets(self.fake_book("ramilevy_online", d, [prod]), "ramilevy_online", prod, {})[0][:2], (3, 20.0))
+        d = self.deal("4", "מבצע צלחות", [[dict(reward_type="9", min_qty="3", discounted_price="0")]])
+        sk = {}
+        self.assertEqual(m.deal_sets(self.fake_book("ramilevy_online", d, [prod]), "ramilevy_online", prod, sk), [])
+        self.assertIn("A+B", sk["4"])
+        # a by-weight deal below its minimum is named under the ways
+        blk = line_block(basket_text("breast", "chicken_breast:1kg"), "chicken_breast")
+        self.assertRegex(blk, r'(?m)^deals not in the ways SH: \d+, read them: SH\d+ "[^"]+" \(needs at least 2\.5 kg\)')
+
+    def test_r7_deal_maximum_for_the_whole_deal(self):
+        m = G["mod"]
+        # a deal price for at most one pack: two packs cost the deal once plus the shelf price once
+        self.assertEqual(m.cheapest_mix([(1, 5.0, "deal", "A", "a", 1), (1, 10.0, "shelf", "A", "a", None)], 2)[0], 15.0)
+        pool = [(1, 5.0, "deal", "A", "a", 1, None, "D"), (1, 6.0, "deal", "B", "b", 1, None, "D"),
+                (1, 10.0, "shelf", "A", "a", None, None, None), (1, 10.0, "shelf", "B", "b", None, None, None)]
+        mixed = m.cheapest_mix([o[:6] for o in m.mix_pool(pool)], 2)
+        self.assertEqual(mixed[0], 15.0)                   # not 11.00: the limit of 1 is for deal D as a whole
+
     def test_r2_pack_counts(self):
         m = G["mod"]
         for name, n in (("12 ביצי משק טריות L לסר", 12), ("30ביצי אומגה3 שופרסל", 30), ("ביצים אריזון 12 גדול", 12),

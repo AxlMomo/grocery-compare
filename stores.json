@@ -138,28 +138,35 @@
   }
  ],
  "reward_meaning": {
-  "_source": "BUILD-SPEC.md rule 7, seen in the 15 December 2026 files. A pair not listed is 'unknown', passes through and is counted (rule 14).",
+  "_source": "BUILD-SPEC.md rule 7, checked against the 15 and 16 December 2026 files. A pair not listed is 'unknown', passes through and is counted (rule 14). In a deal with two groups, the first group (type 0) is the condition and the second group's row gives the reward as a discount rate on its minimum quantity (100 = free), whatever its own type.",
   "shufersal": {
    "1": "this many for a total of this price",
    "10": "this many for a total of this price",
    "2": "percent off",
-   "3": "fixed unit price"
+   "3": "fixed unit price",
+   "0": "condition: the products to buy at the shelf price (first group of a two-group deal), or a coupon's rows",
+   "12": "row of a store-wide club or coupon deal: not computed"
   },
   "tivtaam": {
    "1": "this many for a total of this price",
    "10": "this many for a total of this price",
    "2": "percent off",
-   "3": "fixed unit price"
+   "3": "fixed unit price",
+   "0": "condition: the products to buy at the shelf price (first group of a two-group deal), or a coupon's rows",
+   "12": "row of a store-wide club or coupon deal: not computed"
   },
   "ampm": {
    "1": "this many for a total of this price",
    "10": "this many for a total of this price",
    "2": "percent off",
-   "3": "fixed unit price"
+   "3": "fixed unit price",
+   "0": "condition: the products to buy at the shelf price (first group of a two-group deal), or a coupon's rows",
+   "12": "row of a store-wide club or coupon deal: not computed"
   },
   "ramilevy": {
    "1": "price for the minimum quantity (minimum 1 = fixed unit price; '2 for 45' has price 45, unit price 22.50); unit price is per product",
-   "2": "percent off: price 0, rate only"
+   "2": "percent off: price 0, rate only",
+   "9": "A+B gift: buy the minimum quantity (A+B in the text), B of them free"
   },
   "carrefour": {}
  },
