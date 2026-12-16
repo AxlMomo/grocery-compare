@@ -15,14 +15,14 @@ Evidence: files downloaded on 15 December 2026 by the build audit. "Seen" below 
 The agent runs the script on its own computer. The tests on 16 December 2026 chose this (results below): both Duet and a dot ran Python 3 and downloaded real Shufersal files.
 
 **Requirements, for any agent:**
-- Python 3 standard library only. Paths are relative to the script's own folder (`products.json`, `stores.json` beside it).
-- Works from an empty disk on every run: downloads, cache and the working list go to a temporary folder. No rule may depend on an earlier run. The count-drop check compares with expected counts shipped in `stores.json`, not with the last run.
+- Python 3.12 or newer, standard library only. Paths are relative to the script: `products.json` and `stores.json` sit in the skill folder, one level above `scripts/` (corrected 16 December: the repo keeps them at its root).
+- Works from an empty disk on every run: downloads, cache and the working list go to a temporary folder. It is one fixed folder, `grocery-compare-<user>` in the system's temporary directory, so the separate commands of a session share it; `--data DIR` picks another. Lookups refuse a folder whose last `update` ran on an earlier day. No rule may depend on an earlier run. The count-drop check compares with expected counts shipped in `stores.json`, not with the last run.
 - The saved lists may not persist. `products save` writes this run's copy; the agent also keeps new finds in its memory and shows them to the user, who adds them to the next version of the skill.
-- A blocked host is told apart from a store's own refusal. A proxy refusal ("ProxyError: Tunnel connection failed: 403 Forbidden") gives one error that names the host and lists the three hosts to allow: `prices.shufersal.co.il`, `pricesprodpublic.blob.core.windows.net` (Shufersal's .gz files) and `url.publishedprices.co.il`. A store's own error (an HTTP status from the store) stays a FAILED store with its reason.
+- A blocked host is told apart from a store's own refusal. A proxy refusal ("ProxyError: Tunnel connection failed: 403 Forbidden") gives one error that names the host and lists the three hosts to allow: `prices.shufersal.co.il`, `pricesprodpublic.blob.core.windows.net` (Shufersal's .gz files) and `url.publishedprices.co.il`. A store's own error (an HTTP status from the store) stays a FAILED store with its reason. The other stores are still collected; the blocked store shows status BLOCKED, and `update` exits 4 at the end with the message (corrected 16 December: "stops the run" would have thrown away the stores that answered). A host that does not resolve is a FAILED store whose reason names the host to allow.
 - Nothing in the script or in `SKILL.md` and `NEW-PRODUCT.md` names an agent product. Product-specific setup lives only in the sections below.
 - Preferences and purchases live in the agent's own long-term memory, never in a file on its computer. The two agents share no memory, so the deal watch runs on one of them only.
 
-**How the skill reaches the agent:** GitHub holds the master copy of the skill folder (`SKILL.md`, `NEW-PRODUCT.md`, `BUILD-SPEC.md`, `products.json`, `stores.json`, `scripts/collect.py`). The user downloads it as a ZIP and uploads it in the agent's settings. A new version is a new upload. Deliver the script only as a file: code pasted into a chat can have its URLs turned into Markdown links, which breaks it.
+**How the skill reaches the agent:** GitHub holds the master copy of the skill folder (`SKILL.md`, `NEW-PRODUCT.md`, `BUILD-SPEC.md`, `products.json`, `stores.json`, `scripts/collect.py`). The user downloads it as a ZIP and uploads it in the agent's settings, or gives the agent the repo link and the agent downloads the repo itself (`README.md`, "Start from the repo link"). A new version is a new upload or a new download. Deliver the script only as a file: code pasted into a chat can have its URLs turned into Markdown links, which breaks it.
 
 ### Duet
 
@@ -66,16 +66,16 @@ Every command prints JSON to standard output and one count line to standard erro
 | `update [--store ID ...] [--out DIR]` | Downloads and applies files; prints the status of every store (see "Failure behaviour") |
 | `status` | The last update's status per store, without downloading |
 | `products` | One line per saved list: id, name, what fits, how well it was checked, number of codes |
-| `basket NAME LINE=LIST:AMOUNT ... [--clubs CHAIN:ID ...] [--coupons] [--skip ID ...] [--json]` | See "Saved product lists". Starts the working list `NAME` |
+| `basket NAME LINE=LIST:AMOUNT ... [--clubs CHAIN:ID ...] [--coupons] [--skip ID ...] [--store ID ...] [--json]` | See "Saved product lists". Starts the working list `NAME`. The value after `CHAIN:` is a club id, or words that a club-by-text deal names (`shufersal:תו זהב`) |
 | `products save LIST --line LINE [--name TEXT --fits TEXT] [--drop-gone]` | See "Saved product lists" |
 | `search WORD [WORD ...] [--all] [--not WORD ...] [--store ID ...] [--line LINE --by me\|helper]` | Every product whose name or description contains any of the words, also inside a longer word (`--all`: every word; `--not`: none of these). Each result carries its deals (rule 18). With `--line`, the results are also written to the working list. No limit, no ranking |
 | `barcode CODE [CODE ...] [--store ID ...]` | Every product with those barcodes |
 | `weighed --store ID` | Every product sold by weight in that store |
-| `deals --barcode CODE ... [--store ID ...]` / `deals --id DEAL_ID --store ID` | Every deal that covers those products, whole (all groups, all item rows). Several `--store` values are allowed |
+| `deals --id DEAL_ID ... --store ID ...` | The deal whole (all groups, all item rows). Several `--store` values are allowed. `deals --barcode` was dropped (see "Can be dropped") |
 | `clubs` | Every club id and club name in today's deal files, per store |
-| `--allow-old` (with any lookup) | Lets a lookup use prices from an earlier day; each result then carries that date and status STALE |
+| `--allow-old` (with any lookup) | Not built (it can wait): a lookup on a folder from an earlier day stops and asks for `update` |
 
-An unknown store id, filter or option stops with an error and exit code 2. `--help` works on every command (`collect.py basket --help`). A filter never returns an empty success. `--help` states the matching rule (any word, inside longer words) and shows `--all` and `--not`. Lookups cover every store in `stores.json` except optional ones (Carrefour), which join only when named with `--store`. Store ids also accept the store number and the short name used in `basket` output (SH, SO, TT, AM, RL, CF).
+An unknown store id, filter or option stops with an error and exit code 2. `--help` works on every command (`collect.py basket --help`). A filter never returns an empty success. `--help` states the matching rule (any word, inside longer words) and shows `--all` and `--not`. Lookups cover every store in `stores.json` except optional ones (Carrefour), which join only when named with `--store`. Store ids also accept the store number and the short name used in `basket` output (SH, SO, TT, AM, RL, CF). Carrefour joins the default lookups once `update --store carrefour` ran that day. A search that matches nothing is a count of 0 with exit 0; "never an empty success" means a wrong store id, filter or option is an error, never an empty list.
 
 ## Saved product lists
 
@@ -141,7 +141,7 @@ Matching: ignore case, and treat the Hebrew quote marks (`"`, `״`, `'`, `׳`) a
 ## Rules
 
 1. **Change files.** A store's day starts with a full file and adds change files during the day. Apply every change file newer than the newest full file, in timestamp order; a row in a change file replaces the product's row, and a new barcode is added. The store's "as of" time is the newest file applied. Seen: AM:PM cucumber went from ₪13.90 to ₪15.90 at 10:09; Rami Levy had 439 changed products in ten change files. Same for deal files. A change file can hold the store's whole list (AM:PM's 09:00 change file did); apply it the same way. A change file that is listed but cannot be downloaded sets PARTIAL: Carrefour lacked 4 listed change files.
-2. **Shufersal's list.** Shufersal lists only the newest file of each type, and its download links expire after about 25 minutes. Download right after listing, and list again when a link fails. Keep the names of change files already applied. When the listed change file is newer than the full file and an earlier change file of the day was never seen, set PARTIAL with reason "change files may be missing", unless the cumulative test (see "Unproven") has passed.
+2. **Shufersal's list.** Shufersal lists only the newest file of each type, and its download links expire after about 25 minutes. Download right after listing, and list again when a link fails. Keep the names of change files already applied. When the listed change file is newer than the full file and no earlier change file of the day was applied by an earlier `update` in the same folder, set PARTIAL with reason "change files may be missing", unless the cumulative test (see "Unproven") has passed (`shufersal_cumulative_proven` in `stores.json`). From an empty folder this is every run after the store's first change file of the day.
 3. **Every deal.** Return every deal: coupon deals, club deals, and deals covering any number of products (one Shufersal deal covers 14,893). A deal is a coupon when its coupon field is 1 or its text contains `קופון` or `קופ.`. Print counts per store: deals, coupon, club, multi-group, and deals with more than 1,500 products.
 4. **Groups stay.** Keep deal > groups > item rows. A deal with a condition group and a reward group (for example "buy from this list, get that item") must stay two groups, so that a 1+1 or a second-at-50% is never read as the shelf price.
 5. **Short names.** Names are cut at 20 characters (AM:PM) or 24 (Shufersal). Search the description field as well as the name. That field is `ManufactureItemDescription` in four stores and `ManufacturerItemDescription` at Rami Levy (tags in any case); read both spellings into one field. Reading one spelling once skipped four stores in silence.
@@ -171,11 +171,11 @@ Matching: ignore case, and treat the Hebrew quote marks (`"`, `״`, `'`, `׳`) a
 
 25. **Skipped stores.** `basket --skip ID` leaves a store out; a FAILED store is left out the same way. Neither enters the working list: `list check` asks nothing for it, and `list total` leaves it out of the totals, `common_items` and the walking line, naming it once.
 26. **Clubs by chain.** A club id is given with its chain (`--clubs shufersal:1`); an id without a chain is an error. A club deal counts as usable only in that chain's stores.
-27. **Counts.** With `Nu`, a pack whose name gives no count is one item. With `N`, a multipack is shown with its item count.
+27. **Counts.** With `Nu`, a pack whose name gives no count is one item. With `N`, a multipack is shown with its item count. Besides digits ("25 שקיקים", "4*160"), the words for a pair, three, four and six (זוג, שלישייה, רביעייה, שישייה) count.
 28. **Common size.** For a count with no size (`N`), `ways` ranks packs of the list's `common_size` and shows other sizes apart, each with its difference in price per unit.
-29. **Check from the start.** `list check` runs every test from its first call. A choice that is unsure fails unless the agent accepted it with `list mark`. An unsure product is compared with the choice by the cost of the amount chosen, not by price per unit.
+29. **Check from the start.** `list check` runs every test from its first call. A choice that is unsure fails unless the agent accepted it with `list mark` (also one unsure by its list's tags, when the user asked for it). An unsure product is compared with the choice by the cost of the amount chosen, not by price per unit: in items for an `Nu` or `large` line counted in items, by weight or volume for a kilo or litre line, and in packs for a count `N`.
 30. **Quantity units.** `--qty` is kilos for a product sold by weight and packs otherwise. `list choose` echoes the unit and refuses a fractional pack count.
-31. **Check size.** A pack whose price per item is far out of line with the same kind of product in every store gets the tag `check_size` (Z), and does not set a `large` amount on its own. Seen: Rami Levy's Lipton green tea "100 bags" at ₪12.70, which may be 25 bags.
+31. **Check size.** A pack whose price per item is far out of line with the same kind of product in every store gets the tag `check_size` (Z), and does not set a `large` amount on its own. Seen: Rami Levy's Lipton green tea "100 bags" at ₪12.70, which may be 25 bags. The measure (set 16 December): a price per item below a third or above three times the line's median over every store, when at least five packs state a count; the tag saved in `products.json` also counts.
 
 Reference: `reference/portal-login-example.py` (standard library) signed in and parsed 4,715 items for Tiv Taam 073, 4,795 for AM:PM 578 and 15,592 for Rami Levy Online 039 on 16 December. It is a reference, not the final script.
 
@@ -201,6 +201,8 @@ The trial tool grew past 1,300 lines while every basket searched from scratch. W
 - The count-drop limit (test 18), unknown-value counting beyond the count (test 16), and the empty-field check (test 23).
 - Carrefour (test 13 beyond the header check).
 
+**Built on 16 December:** everything under "Needed now", and from "Can wait" also `weighed` (NEW-PRODUCT.md names it), the count-drop limit, the empty-field check and Carrefour's download (it answered a computer in Israel and is PARTIAL on its header). Still waiting: `--allow-old`. Dropped: `deals --barcode`. Every test in the table has a test in `scripts/test_collect.py`; test 19 and test 40 run adapted (see the table).
+
 **Can be dropped**
 - `deals --barcode`: `basket` and `search` attach every deal; `deals --id` stays for reading a whole deal.
 - Test 4 stays; only its separate fixture can merge into the update tests.
@@ -215,6 +217,7 @@ Per store, after `update`:
 | STALE | The newest full file is from an earlier day, or prices come from an earlier day with `--allow-old` |
 | PARTIAL | Prices exist, but a change file or the deal file failed, change files may be missing (rule 2), the header mismatches, the product count is more than 10% below the expected count shipped in `stores.json`, or a field is empty for the whole store (rule 17) |
 | FAILED | No usable price file after one retry |
+| BLOCKED | This computer's network allowlist refused the host (a proxy refusal); `update` exits 4 and names the hosts to allow |
 
 A host blocked by the computer's network allowlist stops the run with exit 4 and one message naming the host and the three hosts to allow; it is not reported as a store failure.
 
@@ -222,7 +225,7 @@ Each store's status line: status, reasons, "as of" time, full and change files a
 
 ## Tests
 
-Each test uses a saved copy of the 15 Dec files, with the expected answer written next to it.
+Each test uses a saved copy of the 15 Dec files, with the expected answer written next to it. Built 16 December as `scripts/test_collect.py`: a local server plays the three store sites from trimmed copies in `scripts/fixtures/2026-12-15/` (every code in `products.json` and `tests/`, the deals that cover them, Shufersal Online's 14,893-product deal whole, Rami Levy's change files whole), so the download code runs offline. Test hooks, for tests only: the environment variables `GROCERY_COMPARE_URL_MAP`, `GROCERY_COMPARE_TODAY`, `GROCERY_COMPARE_STORES`, `GROCERY_COMPARE_PRODUCTS`, `GROCERY_COMPARE_WORK` and `GROCERY_COMPARE_RETRY_WAIT`.
 
 | # | Case | Passes when |
 |---|---|---|
@@ -244,7 +247,7 @@ Each test uses a saved copy of the 15 Dec files, with the expected answer writte
 | 16 | Unknown values | A made-up reward type passes through and is counted; status unchanged |
 | 17 | Failure | One store's download refused: that store FAILED, others unchanged, exit code 1 |
 | 18 | Count drop | Product count 20% below the expected count in `stores.json`: PARTIAL with both counts |
-| 19 | Search completeness | Run with the words of the blind searches, every confirmed product in `tests/` is returned; none lost |
+| 19 | Search completeness | Run with the words of the blind searches, every confirmed product in `tests/` is returned; none lost. The blind searches' words are not in the repo, so the test runs each saved list's words: on 16 December they found 4,612 of the 4,657 confirmed products in the files (the test asks for 98%). The basket reads saved codes, so this touches only upkeep |
 | 20 | Same barcode | A search for salmon at AM:PM returns, through `same_barcode`, the product named only "8457"; Tiv Taam 7290110114794 carries its peach-flavoured names from other stores |
 | 21 | Shared barcodes only | 72900000000xx loose-produce codes are not joined across chains (red pepper and a delivery fee); a code starting 20 to 29 is not joined; an 11-digit code joins its 13-digit form with leading zeros |
 | 22 | No cross-store removal | A barcode sold in all five stores is returned once per store |
@@ -257,7 +260,7 @@ Each test uses a saved copy of the 15 Dec files, with the expected answer writte
 | 29 | Working list, unsure | An unsure product cheaper than the choice, not marked `--show`: `list check` fails |
 | 30 | Working list, blind | `list show` hides the helper's rows until a `--by me` search exists for the line |
 | 31 | Working list, totals | `list total` matches a hand sum, adds delivery, counts no `--offer` product, gives `common_items` over the lines every store has, and refuses while `list check` fails |
-| 32 | Saved lists resolve | Every confirmed code in `products.json` is found in each store where it is listed (offline: 5,139 store rows, 0 missing) |
+| 32 | Saved lists resolve | Every confirmed code in `products.json` is found in each store where it is listed (offline: 5,907 store rows on 16 December, 0 missing) |
 | 33 | List words | Each list's words find at least 90% of its confirmed store rows, so upkeep can work |
 | 34 | Basket | Every listed code comes back in every listed store with today's shelf price, or is named gone; every deal covering it is attached and summarised once |
 | 35 | Basket starts the list | Listed products are accepted or unsure; nothing else is open |
@@ -265,7 +268,7 @@ Each test uses a saved copy of the 15 Dec files, with the expected answer writte
 | 37 | Upkeep, gone | A listed code missing from its store is reported gone |
 | 38 | Save | An accepted new code goes back into its list; a new list keeps its words, items and rejected matches |
 | 39 | Save, read-only file | Exit 3, entry printed for memory |
-| 40 | Known basket | The basket data for the trial's 12 lines contains every product and deal of the hand-checked answer |
+| 40 | Known basket | The basket data for the trial's 12 lines contains every product and deal of the hand-checked answer. The trial's hand-checked answer is not in the repo; the test checks the products and deals of `WORKED-EXAMPLE.md` (4 of the 12 lines) |
 | 41 | Branch, not sub-chain | `...-001-732-...` parses as branch 732; a folder holding only that Rami Levy file leaves branch 039 FAILED |
 | 42 | Basket output | Default output is a flat table with one tag legend and no code lists inside deals; every deal on a cell is a usable ref, a store note or a not-usable club or coupon entry (none hidden); the 12-line trial basket is under 100 KB |
 | 43 | Ways with deals | A "2 for ₪X" deal on smaller packs appears as a way to reach a larger amount, with the calculation and the price per item |
@@ -313,5 +316,6 @@ Products and barcodes change over time, so a confirmed product missing from toda
 - **Upkeep words.** `other_matches` grows with broad words (about 9,000 codes across 82 lists today). Whether new products show up in time, and how often a list needs a full search again, is unknown until the lists have aged.
 - **Basket output size.** About 81 KB for 12 lines. Lines whose list is much wider than the line (cottage for "cottage 5%", milk for "milk 3%") carry rows the agent will not choose, and their ways may show other fats or sizes first.
 - **Count from names.** Item counts (bags, rolls, cans) are read from names; with `Nu` a pack whose name states no count is one item (rule 27).
-- **"Far out of line"** (rule 31) needs a measure the builder sets from the data; it is the only fixed cut-off, and it only adds a tag.
+- **"Far out of line"** (rule 31) is a first measure (a third or three times the median); it only adds a tag.
+- **Reward types outside the table.** On 15 and 16 December Shufersal, Tiv Taam and AM:PM also used types 0 and 12, and Rami Levy type 9 (thousands of rows, most of them in store-wide deals). They pass through as `unknown`, are counted, and are not computed in `ways`: the agent reads them. Each needs its text checked against its fields before it joins the table.
 - **Schnitzel breading.** A name with "טרי" or "פרוס" is taken as unbreaded; one with neither stays unsure. Whether any fresh schnitzel sold this way is breaded is unchecked.
