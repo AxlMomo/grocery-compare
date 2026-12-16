@@ -14,6 +14,9 @@ the cheapest way against the files themselves:
                (a store that does so for half the products or more gets one line: its format)
   count apart  a counted product's price per item is under 1/4 or over 4 times the line's median per item
   arithmetic   the parts of the way (n × price) do not add up to its cost, for shelf prices
+  cheaper product  a fitting product whose shelf price alone, for the amount (kilos, litres or items; its size from
+               the file or the name, grams and millilitres alike), is below the first way
+  no way       a store with fitting products and no way, and no line that says why
 It also counts the deals each basket left out of the ways, by reason ("the text and the fields disagree"
 first). Every finding is printed with its line, store, amount and way; nothing is ranked or dropped.
 Exit 0 always (a finding is for a person to read); 2 for a wrong option.
@@ -75,6 +78,23 @@ KG_RE = re.compile(r"^(?P<kg>[\d.]+) kg × [\d.]+(?: \(deal[^)]*\))?(?: \+ (?P<k
                    r"(?: \[[A-Z]{2}\d+\])? (?P<code>\d+) ")
 
 
+NAME_SIZE = re.compile(r'(?:(\d+)\s*[*xX×]\s*)?(\d+(?:\.\d+)?)\s*(ק"ג|קג|קילו|גרם|גר|ג|מ"ל|מל|ליטר|ליט|ל)(?![א-ת])')
+
+
+def own_size(r):
+    """this sweep's own reading of a pack's kilos or litres, apart from collect.py's: the file's size when it is a
+    weight or volume, else the name's ("1 ק"ג", "8*150 גרם"); grams and millilitres alike."""
+    sb, b = C.size_in_basis(r)
+    if b in ("kg", "l"):
+        return sb
+    for t in (r.get("name"), r.get("description")):
+        m = NAME_SIZE.search((t or "").replace("'", '"').replace("״", '"'))
+        if m:
+            v = float(m.group(2)) * (int(m.group(1)) if m.group(1) else 1)
+            return v if m.group(3) in ('ק"ג', "קג", "קילו", "ליטר", "ליט", "ל") else v / 1000
+    return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="sweep.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", metavar="DIR", help="the data folder of the last update (default: collect.py's own)")
@@ -89,6 +109,7 @@ def main(argv=None):
     short_to_sid = {v: k for k, v in C.SHORT.items()}
     findings, combos, ways_checked, left_out = [], 0, 0, Counter()
     file_rows, checked_rows = defaultdict(dict), defaultdict(set)
+    explained = [0]                                  # stores with no way where a line says why (other sizes, not comparable)
     item_med = {}
     for lid, L in doc["lists"].items():               # count apart: per item, across every store
         per = []
@@ -161,6 +182,45 @@ def main(argv=None):
                 parts = re.findall(r"(\d+) × (\d+\.\d\d)(?= |$)", m.group("calc"))
                 if parts and "[" not in m.group("calc") and abs(sum(int(n) * float(p) for n, p in parts) - cost) > 0.011:
                     findings.append(dict(kind="arithmetic", line=lid, store=S, amount=amt, detail=text))
+            # every fitting product, at its shelf price, against the chosen way; and stores with products but no way
+            kind, value = ln.get("amount_kind"), ln.get("amount_value") or 0
+            if not kind:                                 # an older collect.py: read the amount's text
+                m_ = re.search(r"(?:^|= )≈?([\d.]+) (kg|l|items)\b", amt)
+                kind, value = ({"items": "units"}.get(m_.group(2), m_.group(2)), float(m_.group(1))) if m_ else (None, 0)
+            for S in j["stores"]:
+                sid = short_to_sid[S]
+                prods = w.c[sid]["products"]
+                fitting = [row for row in ln["rows"] if S in row["cells"] and not row["cells"][S].get("unsure")]
+                ways = ln["ways"].get(S) or []
+                if not ways:
+                    if fitting:
+                        why = [k for k, v in (("other sizes", ln["other_sizes"]), ("not comparable", ln.get("not_comparable", {})),
+                                              ("count unknown", ln["count_unknown"])) if v.get(S)]
+                        if why:
+                            explained[0] += 1
+                        else:
+                            findings.append(dict(kind="no way", line=lid, store=S, amount=amt,
+                                                 detail=f"{len(fitting)} fitting products and no way, no line says why: "
+                                                        + " ; ".join(f"{x['code']} {x['name']}" for x in fitting[:5])))
+                    continue
+                best = ways[0][0]
+                for row in fitting:
+                    r = prods.get(row["code"])
+                    if not r or not r["shelf_price"]:
+                        continue
+                    c = None
+                    if r["sold_by_weight"]:
+                        c = r["shelf_price"] * value if kind == "kg" else None
+                    elif kind in ("kg", "l") and value:
+                        sz = own_size(r)
+                        c = -(-round(value / sz, 6) // 1) * r["shelf_price"] if sz else None
+                    elif kind == "units" and value:
+                        n = C.count_of(r) or 1
+                        c = -(-value // n) * r["shelf_price"]
+                    if c is not None and c < best - 0.01:
+                        findings.append(dict(kind="cheaper product", line=lid, store=S, amount=amt,
+                                             detail=f"{row['code']} {row['name']} costs {c:.2f} at its shelf price, the first way "
+                                                    f"{best:.2f}: {ways[0][1][:120]}"))
             vals = [v[0] for v in costs.values()]
             if len(vals) >= 3:
                 med = statistics.median(vals)
@@ -180,6 +240,7 @@ def main(argv=None):
                                         f"{r['price_per']:g} {r['price_per_basis']}, the file says {r['file_unit_price_as_basis']:g}: the size may be wrong"))
     by_kind = Counter(f["kind"] for f in findings)
     summary = dict(combinations=combos, ways_checked=ways_checked, findings=len(findings), by_kind=dict(by_kind),
+                   no_way_explained=explained[0],
                    deals_left_out_by_reason=dict(left_out.most_common()), amounts=args.amounts, lists=len(doc["lists"]))
     if args.json:
         print(json.dumps(dict(summary, items=findings), ensure_ascii=False, indent=1))
