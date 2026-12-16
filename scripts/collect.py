@@ -764,8 +764,11 @@ def update_store(paths, st, prev):
 
 def cmd_update(args, paths):
     ids = store_ids(args.store)
-    prev = read_status(paths).get("stores", {})
+    last = read_status(paths)
+    prev = last.get("stores", {})
     res, blocked = {}, {}
+    if last.get("today") == today():       # stores not named keep today's earlier status
+        res.update({k: v for k, v in prev.items() if k not in ids})
     for sid in ids:
         st = SID[sid]
         try:
@@ -775,15 +778,17 @@ def cmd_update(args, paths):
             res[sid] = dict(store=sid, name=st["name"], short=st["short"], status="BLOCKED", host=b.host,
                             reasons=[f"host {b.host} is blocked by this computer's network allowlist ({b.detail}); not a store failure"],
                             as_of="", product_count=0)
-    doc = dict(command="update", today=today(), data_folder=paths.root, count=len(res), stores=res)
+    res = {k: res[k] for k in [s["id"] for s in STORES] if k in res}
+    doc = dict(command="update", today=today(), data_folder=paths.root, count=len(res), updated_now=ids, stores=res)
     if blocked:
         hosts = all_hosts(ids)
         doc["blocked"] = dict(hosts=sorted(blocked), allow=hosts,
                               message=f"Blocked by this computer's network settings: {', '.join(sorted(blocked))}. "
                                       f"Allow these hosts, then run update again: {', '.join(hosts)}.")
     json.dump(doc, open(paths.status, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    code = 4 if blocked else (0 if all(v["status"] == "OK" for v in res.values()) else 1)
-    line = "count: " + str(len(res)) + " stores; " + ", ".join(f"{SHORT[k]} {v['status']} {v.get('product_count', 0)} products" for k, v in res.items())
+    code = 4 if blocked else (0 if all(res[k]["status"] == "OK" for k in ids) else 1)
+    line = "count: " + str(len(res)) + " stores; " + ", ".join(f"{SHORT[k]} {v['status']} {v.get('product_count', 0)} products"
+                                                             + ("" if k in ids else " (earlier today)") for k, v in res.items())
     if blocked:
         print(json.dumps(doc, ensure_ascii=False, indent=1))
         print(line, file=sys.stderr)
@@ -828,6 +833,13 @@ def shared_key(code):
     if g[0] == "0" and "7290000000000" <= g13 <= "7290000001999":
         return None
     return g
+
+
+def lookup_ids(paths):
+    """Every store except optional ones; an optional store (Carrefour) joins once `update --store` named it today."""
+    st = read_status(paths)
+    extra = [s["id"] for s in STORES if s.get("optional") and st.get("today") == today() and s["id"] in st.get("stores", {})]
+    return list(DEFAULT_IDS) + extra
 
 
 class World:
@@ -1461,7 +1473,7 @@ def cmd_basket(args, paths):
         if not re.match(r"^[\w.-]+$", lid):
             die(f"line id {lid!r}: use letters, digits, _ . -", 2)
         lines[lid] = (lst, parse_amount(amt, lst, doc))
-    ids = store_ids(args.store) if args.store else list(DEFAULT_IDS)
+    ids = store_ids(args.store) if args.store else lookup_ids(paths)
     skip = store_ids(args.skip, default=[]) if args.skip else []
     w_ = World(paths, [s for s in ids if s not in skip])
     served = [s for s in ids if s in w_.c and s not in skip]
@@ -1763,9 +1775,10 @@ def cmd_list(args, paths):
     if sub == "start":
         status = read_status(paths).get("stores", {})
         skip = store_ids(args.skip, default=[]) if args.skip else []
-        served = [s for s in DEFAULT_IDS if s not in skip and status.get(s, {}).get("status") not in (None, "FAILED", "BLOCKED")]
+        ids = lookup_ids(paths)
+        served = [s for s in ids if s not in skip and status.get(s, {}).get("status") not in (None, "FAILED", "BLOCKED")]
         left_out = {s: "skipped (--skip)" for s in skip}
-        left_out.update({s: f"{status[s]['status']}" if s in status else "not updated" for s in DEFAULT_IDS if s not in served and s not in skip})
+        left_out.update({s: f"{status[s]['status']}" if s in status else "not updated" for s in ids if s not in served and s not in skip})
         lines = parse_lines(args.lines)
         w = new_work(args.name, lines, served, left_out)
         save_work(paths, w)
@@ -2027,7 +2040,7 @@ def cmd_products(args, paths):
 def cmd_search(args, paths):
     if args.line and args.by not in ("me", "helper"):
         die("search --line LINE needs --by me|helper", 2)
-    ids = store_ids(args.store) if args.store else list(DEFAULT_IDS)
+    ids = store_ids(args.store) if args.store else lookup_ids(paths)
     w = World(paths, ids)
     words = [norm(x) for x in args.words]
     nots = [norm(x) for x in args.not_ or []]
@@ -2057,7 +2070,7 @@ def cmd_search(args, paths):
 
 
 def cmd_barcode(args, paths):
-    ids = store_ids(args.store) if args.store else list(DEFAULT_IDS)
+    ids = store_ids(args.store) if args.store else lookup_ids(paths)
     w = World(paths, ids)
     want = {p.lstrip("0") for p in args.codes}
     res = [w.with_same(r) for sid in ids if sid in w.brief for r in w.c[sid]["products"].values() if r["barcode"].lstrip("0") in want]
@@ -2105,7 +2118,7 @@ def cmd_deals(args, paths):
 
 
 def cmd_clubs(args, paths):
-    ids = store_ids(args.store) if args.store else list(DEFAULT_IDS)
+    ids = store_ids(args.store) if args.store else lookup_ids(paths)
     w = World(paths, ids)
     res = {}
     for sid, c in [(x, w.c[x]) for x in ids if x in w.brief]:

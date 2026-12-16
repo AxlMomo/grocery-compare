@@ -429,6 +429,12 @@ class Update(unittest.TestCase):
         s = j["stores"]["carrefour"]
         self.assertEqual(s["status"], "PARTIAL")
         self.assertTrue(any("530" in r and "471" in r for r in s["reasons"]), s["reasons"])
+        d = os.path.join(G["tmp"], "carrefour")          # a later update of another store keeps Carrefour's status
+        code, j, err = jrun("update", "--store", "TT", data=d)
+        self.assertEqual(set(j["stores"]), {"tivtaam", "carrefour"})
+        self.assertIn("(earlier today)", err)
+        _, j, _ = jrun("barcode", "7290000041445", data=d)
+        self.assertIn("carrefour", j["stores"])
 
     def test_14_56_file_names_zip_newest(self):
         s = self.st("ramilevy_online")

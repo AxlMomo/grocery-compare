@@ -9,7 +9,7 @@ Build the most affordable basket that still gives the user what they meant. You 
 
 ## Who does what
 
-The script is `scripts/collect.py` in this skill's folder; run it with Python 3 on your computer. `--help` lists the commands, and `<command> --help` explains each one and its output. It downloads today's files on every run and keeps nothing between runs. It never ranks, filters or shortens, and prints a count with every list. It gives each store's status (OK, STALE, PARTIAL or FAILED) with its reason and "as of" time; the saved lists in `products.json` (for each common product, the codes that fit in each store); `basket`, with prices, deals, tags and the cheapest ways to reach each amount; and the working list of your outcomes, choices and totals.
+The script is `scripts/collect.py` in this skill's folder; run it with Python 3.12 or newer on your computer. `--help` lists the commands, and `<command> --help` explains each one and its output. `update` downloads today's files into a temporary folder and the other commands read them there; nothing is kept between sessions. It never ranks, filters or shortens, and prints a count with every list. It gives each store's status (OK, STALE, PARTIAL, FAILED or BLOCKED) with its reason and "as of" time; the saved lists in `products.json` (for each common product, the codes that fit in each store); `basket`, with prices, deals, tags and the cheapest ways to reach each amount; and the working list of your outcomes, choices and totals.
 
 You decide what the user meant, which products fit, what each deal is worth, the basket, the suggestions and what to remember. Copy every price from the script. `BUILD-SPEC.md` explains any output field that puzzles you.
 
@@ -45,7 +45,7 @@ For each line, write down what is fixed and what is open.
 Map each line to the saved list whose "fits" covers it (`products`); narrow a wider list when you choose (the cottage list holds every fat). A line with no fitting list follows `NEW-PRODUCT.md`.
 
 ### 3. Collect
-Run `update`, then one `basket` for all mapped lines, with each line's amount and the user's clubs (`basket --help`). Skip a FAILED store. It starts the working list. Read every row, in every store:
+Run `update`, then one `basket` for all mapped lines, with each line's amount and the user's clubs as `--clubs CHAIN:ID` (`basket --help`). A FAILED store is left out by itself. It starts the working list. Read every row, in every store:
 - **On a hand-checked list, a product counts** unless its name contradicts the line. Salmon: coho ("קוהו", "אלתית קוהו") is salmon. State a species or origin only when the name gives it.
 - **Tags and doubts:** state the caveat, with the next product's cost.
 - **Unsure:** may not fit. Settle it from its name with `list mark`, or keep it unsure with `--show` when it is cheaper than your choice. A product made unsure by its list's tags is shown and never counted.
@@ -107,10 +107,10 @@ Skip a FAILED store. Put everything in one message. Send a deal again only when 
 ## When something fails
 
 - **No store reachable:** stop and say so. Never fill missing prices from web searches, articles or memory.
-- **Host blocked:** the script names the host. Ask the user to allow it in your computer's network settings, then run again.
+- **Host blocked:** `update` stops with exit code 4 and names the blocked host and every host to allow. Ask the user to allow it in your computer's network settings, then run again.
 - **FAILED:** the script already retried. For an online store you may use its own site, marked as site prices; where site and file disagree, the site wins and a difference that matters is mentioned. Older prices only when the user agrees, with their date shown; never in the deal watch.
 - **STALE or PARTIAL:** use it, with the reason beside its total.
-- **Carrefour** is optional (`--store carrefour`); from a cloud computer it usually shows as FAILED.
+- **Carrefour** is optional (`update --store carrefour`; the lookups then include it); from a cloud computer it usually shows as FAILED.
 
 ## Limits
 
