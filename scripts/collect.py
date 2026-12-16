@@ -842,20 +842,25 @@ class World:
             die(f"the prices in this data folder are from an earlier day ({status.get('today')}): run `collect.py update`", 1)
         self.status = status.get("stores", {})
         self.c, self.refused, self.brief = {}, {}, {}
-        for sid in ids:
+        for sid in list(ids) + [x for x in self.status if x not in ids]:     # every store feeds same_barcode
             s = self.status.get(sid)
+            why = None
             if not s:
-                self.refused[sid] = "not updated: run `collect.py update" + (f" --store {sid}`" if SID[sid].get("optional") else "`")
+                why = "not updated: run `collect.py update" + (f" --store {sid}`" if SID[sid].get("optional") else "`")
+            elif s["status"] in ("FAILED", "BLOCKED"):
+                why = f"{s['status']}: " + "; ".join(s.get("reasons", []))
+            else:
+                try:
+                    with open(os.path.join(paths.cache, sid + ".json"), encoding="utf-8") as fh:
+                        self.c[sid] = json.load(fh)
+                except (OSError, ValueError):
+                    why = "no cached prices: run `collect.py update`"
+            if sid not in ids:
                 continue
-            if s["status"] in ("FAILED", "BLOCKED"):
-                self.refused[sid] = f"{s['status']}: " + "; ".join(s.get("reasons", []))
-                continue
-            try:
-                self.c[sid] = json.load(open(os.path.join(paths.cache, sid + ".json"), encoding="utf-8"))
-            except (OSError, ValueError):
-                self.refused[sid] = "no cached prices: run `collect.py update`"
-                continue
-            self.brief[sid] = dict(status=s["status"], as_of=s.get("as_of", ""), reasons=s.get("reasons", []))
+            if why:
+                self.refused[sid] = why
+            else:
+                self.brief[sid] = dict(status=s["status"], as_of=s.get("as_of", ""), reasons=s.get("reasons", []))
         self.shared = defaultdict(list)
         for sid, c in self.c.items():
             for r in c["products"].values():
@@ -943,8 +948,8 @@ def write_products(doc, entry_id):
     s = re.sub(r'"(stores|other_matches|words|with|not|tags|unsure_tags)": \[\n(.*?)\n\s+\]',
                lambda m: f'"{m.group(1)}": [' + re.sub(r"\n\s+", " ", m.group(2)).strip() + "]", s, flags=re.S)
     try:
-        if os.environ.get("GROCERY_COMPARE_READONLY_PRODUCTS"):
-            raise PermissionError("product file marked read-only for this run")
+        if os.path.exists(PRODUCTS) and not os.access(PRODUCTS, os.W_OK):
+            raise PermissionError(f"{os.path.basename(PRODUCTS)} is read-only")
         tmp = PRODUCTS + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             fh.write(s + "\n")
@@ -1064,18 +1069,23 @@ def row_line(p):
             f"{p['shelf_price']}{'/kg' if p['sold_by_weight'] else ''}{per}{d} | by {'+'.join(p['found_by'])}")
 
 
-def amount_cost(p, amount, basis_amount_items):
-    """cost of an unsure product to reach the chosen amount (rule 29: by cost, not per unit)."""
+def amount_cost(p, amount, items, kind):
+    """cost of an unsure product to reach the amount chosen (rule 29: by cost, not per unit).
+    The line's amount decides the measure: items for Nu, weight or volume for kg and l, packs for N."""
     if p.get("shelf_price") is None:
         return None
     if p["sold_by_weight"]:
         return round(p["shelf_price"] * amount["kg"], 2) if amount.get("kg") else None
-    if amount.get("basis") and p.get("size_basis") == amount["basis"] and p.get("size_value"):
-        return round(-(-amount["value"] // p["size_value"]) * p["shelf_price"], 2) if amount["value"] else None
-    if basis_amount_items and p.get("items"):
-        return round(-(-basis_amount_items // p["items"]) * p["shelf_price"], 2)
-    if amount.get("packs"):
-        return round(amount["packs"] * p["shelf_price"], 2)
+    by_size = amount.get("value") and p.get("size_basis") == amount.get("basis") and p.get("size_value")
+    by_items = items and (p.get("items") or (kind == "units" and 1))
+    order = {"units": ("items", "size"), "kg": ("size", "items"), "l": ("size", "items")}.get(kind, ("packs",))
+    for how in order:
+        if how == "items" and by_items:
+            return round(-(-items // by_items) * p["shelf_price"], 2)
+        if how == "size" and by_size:
+            return round(-(-round(amount["value"] / p["size_value"], 6) // 1) * p["shelf_price"], 2)
+        if how == "packs" and amount.get("packs"):
+            return round(amount["packs"] * p["shelf_price"], 2)
     return None
 
 
@@ -1112,17 +1122,17 @@ def check_work(w):
             amt = dict(packs=None, kg=None, basis=None, value=None)
             items = None
             if chosen["sold_by_weight"]:
-                amt["kg"] = ch["qty"]
+                amt.update(kg=ch["qty"], basis="kg", value=ch["qty"])
             else:
                 amt["packs"] = ch["qty"]
                 if chosen.get("size_value"):
                     amt["basis"], amt["value"] = chosen["size_basis"], chosen["size_value"] * ch["qty"]
-                if chosen.get("items"):
-                    items = chosen["items"] * ch["qty"]
+                if chosen.get("items") or L.get("amount_kind") == "units":
+                    items = (chosen.get("items") or 1) * ch["qty"]
             for key, p in L["products"].items():
                 if p["store"] != sid or p["outcome"] != "unsure" or p["show"] or key == f"{sid}:{ch['code']}":
                     continue
-                c = amount_cost(p, amt, items)
+                c = amount_cost(p, amt, items, L.get("amount_kind") or ("kg" if chosen["sold_by_weight"] else "pack"))
                 if c is not None and c < ch["cost"] - 0.005:
                     fails.append(f"{lid}: {SHORT[sid]} {p['code']} {p['name']} is unsure and costs {c:.2f} for the same amount, "
                                  f"less than the choice ({ch['cost']:.2f}); settle it (list mark) or mark it --show")
@@ -1454,7 +1464,7 @@ def cmd_basket(args, paths):
     ids = store_ids(args.store) if args.store else list(DEFAULT_IDS)
     skip = store_ids(args.skip, default=[]) if args.skip else []
     w_ = World(paths, [s for s in ids if s not in skip])
-    served = [s for s in ids if s in w_.c]
+    served = [s for s in ids if s in w_.c and s not in skip]
     left_out = {s: "skipped (--skip)" for s in skip if s in ids}
     left_out.update({s: why for s, why in w_.refused.items()})
     book = DealBook(w_, clubs, args.coupons)
@@ -1814,11 +1824,8 @@ def cmd_list(args, paths):
             if args.outcome == "accept":
                 p["by_rule"] = False
         save_work(paths, w)
-        print(json.dumps(dict(command="list mark", line=args.line, outcome=args.outcome, count=len(picked)), ensure_ascii=False))
-        for p in picked:
-            print(row_line(p))
-        print(f"count: {len(picked)} marked {args.outcome} - reread them", file=sys.stderr)
-        sys.exit(0)
+        out(dict(command="list mark", line=args.line, outcome=args.outcome, count=len(picked), rows=[row_line(p) for p in picked]),
+            f"count: {len(picked)} marked {args.outcome} - reread them")
     if sub == "choose":
         specs = []
         if args.file:
@@ -2026,7 +2033,7 @@ def cmd_search(args, paths):
     nots = [norm(x) for x in args.not_ or []]
     res = []
     for sid in ids:
-        if sid not in w.c:
+        if sid not in w.c or sid not in w.brief:
             continue
         for r in w.c[sid]["products"].values():
             hit = match(text_of(r), words, args.all, (), nots)
@@ -2053,7 +2060,7 @@ def cmd_barcode(args, paths):
     ids = store_ids(args.store) if args.store else list(DEFAULT_IDS)
     w = World(paths, ids)
     want = {p.lstrip("0") for p in args.codes}
-    res = [w.with_same(r) for sid in ids if sid in w.c for r in w.c[sid]["products"].values() if r["barcode"].lstrip("0") in want]
+    res = [w.with_same(r) for sid in ids if sid in w.brief for r in w.c[sid]["products"].values() if r["barcode"].lstrip("0") in want]
     found = {(r["barcode"].lstrip("0")) for r in res}
     out(dict(command="barcode", codes=args.codes, count=len(res), not_found=[p for p in args.codes if p.lstrip("0") not in found],
              **w.meta(), products=res), f"count: {len(res)} products")
@@ -2062,7 +2069,7 @@ def cmd_barcode(args, paths):
 def cmd_weighed(args, paths):
     ids = store_ids(args.store)
     w = World(paths, ids)
-    res = [w.with_same(r) for sid in ids if sid in w.c for r in w.c[sid]["products"].values() if r["sold_by_weight"]]
+    res = [w.with_same(r) for sid in ids if sid in w.brief for r in w.c[sid]["products"].values() if r["sold_by_weight"]]
     out(dict(command="weighed", count=len(res), price_unit="NIS per kilo", **w.meta(), products=res), f"count: {len(res)} products sold by weight")
 
 
@@ -2072,7 +2079,7 @@ def cmd_deals(args, paths):
     want = {x.lstrip("0") for x in args.id}
     res = []
     for sid in ids:
-        if sid not in w.c:
+        if sid not in w.brief:
             continue
         prods = w.c[sid]["products"]
         rm = CFG["reward_meaning"].get(SID[sid]["chain_key"], {})
@@ -2101,7 +2108,7 @@ def cmd_clubs(args, paths):
     ids = store_ids(args.store) if args.store else list(DEFAULT_IDS)
     w = World(paths, ids)
     res = {}
-    for sid, c in w.c.items():
+    for sid, c in [(x, w.c[x]) for x in ids if x in w.brief]:
         cl, names, by_text = Counter(), {}, Counter()
         for d in c["deals"].values():
             for cid, nm in zip(d["club_ids"], d["club_names"]):
