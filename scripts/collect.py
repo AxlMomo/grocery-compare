@@ -1034,6 +1034,22 @@ def write_products(doc, entry_id):
                  entry={entry_id: doc["lists"][entry_id]}), "count: 0 written (file not writable); entry printed", 3)
 
 
+UPKEEP_STOP = {"גרם", "מל", "ליטר", "יחידות", "יחי", "מארז", "במשקל", "ארוז", "ארוזה", "רמי", "לוי", "רמילוי", "שופרסל",
+               "ויקטורי", "קרפור", "טיב", "טעם", "בדץ", "כשר", "מהדרין"}
+
+
+def tokens(text, list_words):
+    """words of three letters or more, without the list's own search words, units and store names."""
+    return {t for t in re.findall(r"[א-תa-z]{3,}", text) if t not in UPKEEP_STOP and not any(w in t for w in list_words)}
+
+
+def likely_new(r, L, words, known_tokens):
+    """rule 36, tightened: a new product is likely to fit when its name shares a word with the list's products,
+    or has no other word at all. The rest are printed as unlikely: counted, never dropped, not blocking the check."""
+    own = tokens(text_of(r), words)
+    return not own or bool(own & known_tokens)
+
+
 def list_matcher(L):
     return dict(words=[norm(w) for w in L.get("words", [])], with_=[norm(w) for w in L.get("with", [])],
                 not_=[norm(w) for w in L.get("not", [])])
@@ -1812,7 +1828,8 @@ def cmd_basket(args, paths):
         # upkeep: new and gone
         m = list_matcher(L)
         known = {it["code"] for it in L["items"]} | set(L.get("other_matches", []))
-        new = []
+        known_tokens = set().union(*[tokens(norm(it["name"]), m["words"]) for it in L["items"]]) if L["items"] else set()
+        new, unlikely = [], []
         for sid in served:
             for r in w_.c[sid]["products"].values():
                 if r["barcode"] in known:
@@ -1820,11 +1837,18 @@ def cmd_basket(args, paths):
                 if match(text_of(r), m["words"], False, m["with_"], m["not_"]):
                     dids = w_.deals_for(sid, r["barcode"])
                     refs = list(dict.fromkeys(x for x in (book.file(sid, d, r["barcode"]) for d in dids) if x))
-                    new.append(f"{SHORT[sid]} | {r['barcode']} | {r['name']}"
-                               + (f" [{r['description']}]" if r["description"] and r["description"] != r["name"] else "")
-                               + (f" | {r['shelf_price']:.2f}{'/kg' if r['sold_by_weight'] else ''}" if r["shelf_price"] is not None else "")
-                               + (" " + ",".join(refs) if refs else ""))
-                    add_product(WL, w_.with_same(r, deals=False), "upkeep", dids)
+                    row = (f"{SHORT[sid]} | {r['barcode']} | {r['name']}"
+                           + (f" [{r['description']}]" if r["description"] and r["description"] != r["name"] else "")
+                           + (f" | {r['shelf_price']:.2f}{'/kg' if r['sold_by_weight'] else ''}" if r["shelf_price"] is not None else "")
+                           + (" " + ",".join(refs) if refs else ""))
+                    p = add_product(WL, w_.with_same(r, deals=False), "upkeep", dids)
+                    if likely_new(r, L, m["words"], known_tokens):
+                        new.append(row)
+                    else:
+                        unlikely.append(row)
+                        if not p["outcome"]:
+                            p["outcome"] = "unlikely"
+                            p["reason"] = "new in the files; shares no word with the list's products"
         T = {"pack": lambda v: int(v), "units": lambda v: int(round(v)), "kg": lambda v: int(round(v * 100)),
              "l": lambda v: int(round(v * 100))}.get(amount["kind"], lambda v: 0)(amount["value"] or 0)
         unit_name = {"pack": "packs", "units": "items", "kg": "kg", "l": "l"}.get(amount["kind"], "")
@@ -1895,6 +1919,7 @@ def cmd_basket(args, paths):
         not_computed = {sid: [(book.name(sid, did), book.w_.c[sid]["deals"][did]["text"], why) for did, why in skipped[sid].items()]
                         for sid in served if skipped[sid]}
         res.append(dict(line=lid, list=lst, L=L, amount=amount, table=table, ways=ways, other_ways=other_ways, new=new, gone=gone,
+                        unlikely=unlikely,
                         cheaper_other=cheaper_other,
                         unknown_count=unknown_count, not_computed=not_computed))
     save_work(paths, work)
@@ -1913,7 +1938,7 @@ def cmd_basket(args, paths):
     head.append("CELL: shelf price (NIS; /kg when sold by weight), price per kg, l, unit or m (unknown: the source size is impossible), "
                 "(N items) for a multipack, deal refs; U = unsure: shown, never counted. TAGS: "
                 + "; ".join(f"{d['mark']} {d['text']}" for t, d in tagdef.items()))
-    body, n_rows, n_new, n_gone = [], 0, 0, 0
+    body, n_rows, n_new, n_gone, n_unlikely = [], 0, 0, 0, 0
     for x in res:
         L = x["L"]
         body.append("")
@@ -1942,9 +1967,11 @@ def cmd_basket(args, paths):
             if x["unknown_count"].get(sid):
                 body.append(f"count unknown {SHORT[sid]}: {len(x['unknown_count'][sid])} products whose names give no count, "
                             "not in the ways (read the size): " + " || ".join(x["unknown_count"][sid]))
-        body.append(f"upkeep: {len(x['new'])} new, {len(x['gone'])} gone")
-        body += ["NEW " + n for n in x["new"]] + ["GONE " + g for g in x["gone"]]
+        body.append(f"upkeep: {len(x['new'])} new, {len(x['unlikely'])} unlikely new (marked unlikely, not blocking; "
+                    f"list mark accept if one fits), {len(x['gone'])} gone")
+        body += ["NEW " + n for n in x["new"]] + ["UNLIKELY NEW " + n for n in x["unlikely"]] + ["GONE " + g for g in x["gone"]]
         n_new += len(x["new"])
+        n_unlikely += len(x["unlikely"])
         n_gone += len(x["gone"])
     foot = ["", "DOUBTS: " + " | ".join(f"{v} {k}" for k, v in doubts.items())] if doubts else [""]
     foot.append("DEALS (usable; identical deals share a ref; full rows: deals --id ID --store ID):")
@@ -1965,10 +1992,11 @@ def cmd_basket(args, paths):
             foot.append(f"NOT USABLE {SHORT[sid]}: {len(cl)} club deals, {len(cp)} coupon deals on this basket's rows (offer as questions): "
                         + " | ".join(f"{d} \"{e['text']}\" ({len(e['codes'])} rows)" for d, e in list(cl.items()) + list(cp.items())))
             n_deals += len(book.unusable[sid])
-    counts = f"count: {len(res)} lines, {n_rows} products, {n_new} new, {n_gone} gone, {n_deals} deals, {len(served)} stores"
+    counts = (f"count: {len(res)} lines, {n_rows} products, {n_new} new, {n_unlikely} unlikely new, {n_gone} gone, "
+              f"{n_deals} deals, {len(served)} stores")
     if args.json:
         print(json.dumps(dict(command="basket", head=head, count=len(res),
-                              counts=dict(lines=len(res), products=n_rows, new=n_new, gone=n_gone, deals=n_deals),
+                              counts=dict(lines=len(res), products=n_rows, new=n_new, unlikely_new=n_unlikely, gone=n_gone, deals=n_deals),
                               stores={SHORT[s]: w_.brief[s] for s in served}, left_out=left_out,
                               lines=[dict(line=x["line"], list=x["list"], amount=x["amount"]["text"], count=len(x["table"]),
                                           rows=[dict(code=it["code"], name=it["name"], size=st_, tags=ct, doubt=dt,
@@ -1979,7 +2007,7 @@ def cmd_basket(args, paths):
                                           count_unknown={SHORT[s]: v for s, v in x["unknown_count"].items()},
                                           deals_not_in_ways={SHORT[s]: [dict(ref=a, text=b, reason=c) for a, b, c in v]
                                                              for s, v in x["not_computed"].items()},
-                                          new=x["new"], gone=x["gone"]) for x in res],
+                                          new=x["new"], unlikely_new=x["unlikely"], gone=x["gone"]) for x in res],
                               doubts={v: k for k, v in doubts.items()},
                               deals={SHORT[s]: dict(book.used[s]) for s in served},
                               notes={SHORT[s]: {d: dict(e, codes=sorted(e["codes"])) for d, e in book.notes[s].items()} for s in served},

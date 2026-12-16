@@ -742,7 +742,7 @@ class Basket(unittest.TestCase):
         self.assertNotRegex(t.split("DEALS (usable")[1], r"\d{13}(,\s*\d{13}){5,}")      # no code lists inside deals
         for ref in set(re.findall(r"\b((?:SH|SO|TT|AM|RL)\d+)\b", t.split("DEALS (usable")[0])):
             self.assertRegex(t, rf"(?m)^{ref} \(")
-        self.assertRegex(t.strip().splitlines()[-1], r"^count: 12 lines, \d+ products, \d+ new, \d+ gone, \d+ deals, 5 stores$")
+        self.assertRegex(t.strip().splitlines()[-1], r"^count: 12 lines, \d+ products, \d+ new, \d+ unlikely new, \d+ gone, \d+ deals, 5 stores$")
 
     def test_43_ways_with_deals(self):
         blk = line_block(self.text, "green_tea")
@@ -1114,6 +1114,26 @@ class Review(unittest.TestCase):
         line = re.search(r"(?m)^ways \(common size 500 ml\) SH: .*$", blk).group(0)
         self.assertRegex(line, r"^ways \(common size 500 ml\) SH: [\d.]+ = [^|]+\| \d+ [^|]+\|\| CHEAPER PER LITRE IN ANOTHER SIZE "
                                r"[\d.]+ = .*\(size 1 l, common size 500 ml;")
+
+    def test_r6_unlikely_new_products_do_not_block(self):
+        doc = jload(G["products"])
+        L = doc["lists"]["cottage"]
+        removed = next(it for it in L["items"] if "ampm" in it["stores"])
+        L["items"] = [it for it in L["items"] if it is not removed]
+        L["words"] = L["words"] + ["טונה"]                     # a word that also finds unrelated products
+        p = os.path.join(G["tmp"], "products-noise.json")
+        jdump(doc, p)
+        out = basket_text("noise", "cottage:1", products=p)
+        blk = line_block(out, "cottage")
+        self.assertRegex(blk, rf"(?m)^NEW AM \| {removed['code']} ")                # a real cottage stays a plain NEW row
+        unl = re.findall(r"(?m)^UNLIKELY NEW \w\w \| (\d+) \| (.*)$", blk)
+        self.assertTrue(unl and all("טונה" in n for _, n in unl), unl[:3])
+        m = re.search(r"upkeep: (\d+) new, (\d+) unlikely new", blk)
+        self.assertEqual(int(m.group(2)), len(unl))
+        self.assertRegex(out.strip().splitlines()[-1], rf"\b{len(unl)} unlikely new\b")
+        code, j, _ = jrun("list", "check", "--basket", "noise", products=p)
+        self.assertTrue(any(removed["code"] in f for f in j["failures"]))
+        self.assertFalse([f for f in j["failures"] if any(c in f for c, _ in unl)], j["failures"][:5])
 
     def test_r7_deal_maximum_for_the_whole_deal(self):
         m = G["mod"]
