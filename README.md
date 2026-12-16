@@ -13,6 +13,7 @@ A skill for an always-on AI agent. The user sends a grocery list, and the agent 
 - `DUET-TEST.md`: what was tested on the agents' own computers, and what is still open.
 - `tests/`: checked product lists for testing the search.
 - `scripts/test_collect.py` and `scripts/fixtures/`: offline tests, with trimmed copies of the 15 December 2026 price files.
+- `scripts/sweep.py`: after `update`, runs every saved list in every store in seven amounts and checks each cheapest way against the files (deal text, shelf price per unit, the other stores, the file's own unit price). Run it on any day's files; it lists every outlier for a person to read. On the 16 December files: 2,870 combinations, 66 findings, each explained (deep deals that match their text, house brands, one file size that looks wrong).
 - `reference/`: a working example of signing in to the stores' public price site.
 
 ## Start from the repo link

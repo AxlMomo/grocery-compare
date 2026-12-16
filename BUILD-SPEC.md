@@ -197,6 +197,8 @@ The trial tool grew past 1,300 lines while every basket searched from scratch. W
 
 **Built on 16 December:** everything under "Needed now", and from "Can wait" also `weighed` (NEW-PRODUCT.md names it), the count-drop limit, the empty-field check and Carrefour's download (it answered a computer in Israel and is PARTIAL on its header). Still waiting: `--allow-old`. Dropped: `deals --barcode`. Every test in the table has a test in `scripts/test_collect.py`; test 19 and test 40 run adapted (see the table).
 
+**Second review, 16 December:** per-kilo deals use the deal's own price per kilo and are checked against the text; counts are used only when they agree with the file (else "count unknown"); `large` follows each list's `large` field (items, kg or l); short forms of frozen and thawed tag products; whole pieces above the amount are listed beside the ways; the same total amount in bigger packs is shown when cheaper; `list choose --add` records a mix; `products WORD` matches singular, plural and English; `basket` prints a short form by default (every omission with its count and command), the table with `--full`; `update` exits 0 for STALE and PARTIAL. Packs by weight or volume are counted in grams in the ways (10 g steps had counted 125 g as 120 g). `scripts/sweep.py` repeats the review's check on any day's files.
+
 **Can be dropped**
 - `deals --barcode`: `basket` and `search` attach every deal; `deals --id` stays for reading a whole deal.
 - Test 4 stays; only its separate fixture can merge into the update tests.
