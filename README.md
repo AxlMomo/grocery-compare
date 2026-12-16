@@ -2,7 +2,7 @@
 
 A skill for an always-on AI agent. The user sends a grocery list, and the agent builds the most affordable basket from live prices in Israeli supermarkets, delivery included.
 
-**Status (16 December 2026):** the script `scripts/collect.py` is built. Its offline tests pass (`python3 scripts/test_collect.py`). A live run from an empty folder on a computer in Israel downloaded all five stores in about 16 seconds, and a 22-line basket took about 5 seconds more. Carrefour also answered there. Not yet tried: a run on an agent's own cloud computer with the script from this repo, and the daily deal watch.
+**Status (16 December 2026):** the script `scripts/collect.py` is built. Its offline tests pass (`python3 scripts/test_collect.py`). A live run from an empty folder on a computer in Israel downloaded all five stores in 16 to 45 seconds, and a 16- to 22-line basket took 3 to 5 seconds more. Carrefour also answered there. Not yet tried: a run on an agent's own cloud computer with the script from this repo, and the daily deal watch.
 
 - `SKILL.md`: what the agent reads and follows.
 - `NEW-PRODUCT.md`: how the agent searches for a product with no saved list.
