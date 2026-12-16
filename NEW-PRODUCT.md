@@ -1,0 +1,17 @@
+# Search for a product with no saved list
+
+Read this only for a basket line that no list in `products.json` fits. Do it once per product: at the end the result is saved as a new list, and the next basket uses that list.
+
+## Steps
+
+1. Add the line to the basket's working list with `list add LINE=TEXT`, after `basket` has started it. A basket with no saved lines starts with `list start NAME LINE=TEXT`.
+2. **Start a helper agent first, if you can start one**, with only this line, so it runs while you work. It searches without your words or results and writes to the list with `search ... --line LINE --by helper`, never to you. With no helper, do the second search yourself after your first, with words you have not used, record it with `--by helper`, and say the second search was not blind. A line with a confirmed barcode in your memory needs no second search: look it up with `barcode`, and search by words only in a store where the barcode is missing.
+3. **Run your own search** with `search ... --line LINE --by me` before you look at the helper's rows; then read all rows with `list show LINE`. Write many words: word stems (`כוסמ`, not `כוסמין`), spelling variants, other and technical names, abbreviations, and brand names that appear without the product word (Taster's Choice, Davidoff). Store names are cut short and inconsistent: `מלפפון` and `מלפפונים`, `חזה עוף` and `חזה טרי ארוז`.
+4. After the first finds, search each accepted brand on its own: both searchers missed 19 toothpastes named only by brand.
+5. For anything sold by weight, also read each store's by-weight list (`weighed --store ID`). For online stores, also search the store's own site with your browser; it can show products the file lacks, and how a product is sold.
+6. Record an outcome for every product on the line with `list mark`: accept, reject with a reason, or unsure. Reject a group that shares one reason in one command, then reread it: one agent dropped 23 dish soaps that way. Before you reject, read the description and the names in other stores (`same_barcode`): a name can lack the product word (AM:PM salmon named only "8457"), lack the fat or type (four Emek 9% cheeses were lost this way), or be wrong (Tiv Taam lists a peach-flavoured water as plain water). Words mislead: two agents skipped the cheapest ground beef because its brand name contains "עוף" (chicken), and `ע.ע` means with bone, and can be beef.
+7. A store has no match: search again with new words before you call it missing.
+8. Choose and total the line with the rest of the basket, as in `SKILL.md`, steps 4 and 5.
+9. **Save the list**: `products save LIST --line LINE --name TEXT --fits TEXT`. "Fits" says what belongs on the list, wide enough for the next user who writes the same words. The script keeps your search words, the accepted and unsure products, and the rejected matches, so upkeep reports only what is new. Your computer may not keep files between runs, so also keep the new list's products in your memory and show them to the user for the next version of the skill. When the script cannot write the file, it prints the entry: keep it in memory and tell the user.
+
+In blind tests one agent alone found 89% to 99% of the confirmed products, and two together 98% to 99.8%. In full-basket trials, products found by the second search but never merged changed the winning store. So the working list is the record, not your recollection of it.

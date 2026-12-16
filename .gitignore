@@ -1,0 +1,10 @@
+# Kept on the Mac only: old drafts, the outdated map and video, trial files
+SKILL-v*.md
+map.html
+map.json
+build_map.py
+video/
+local-only/
+WORKED-EXAMPLE.md
+.DS_Store
+__pycache__/
