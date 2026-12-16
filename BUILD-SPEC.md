@@ -12,15 +12,15 @@ Evidence: files downloaded on 15 December 2026 by the build audit. "Seen" below 
 
 ## Design: where the script runs
 
-The agent runs the script on its own computer. The tests on 16 December 2026 chose this (results below): both Duet and a dot ran Python 3 and downloaded real Shufersal files.
+The agent runs the script on its own computer. The tests on 16 December 2026 chose this (results below): Duet ran Python 3 and downloaded real Shufersal files.
 
 **Requirements, for any agent:**
-- Python 3.12 or newer, standard library only. Paths are relative to the script: `products.json` and `stores.json` sit in the skill folder, one level above `scripts/` (corrected 16 December: the repo keeps them at its root).
+- Python 3.9 or newer, standard library only (corrected 16 December: the tests pass on 3.9.6 and 3.12; 3.12 was the first target). Paths are relative to the script: `products.json` and `stores.json` sit in the skill folder, one level above `scripts/` (corrected 16 December: the repo keeps them at its root).
 - Works from an empty disk on every run: downloads, cache and the working list go to a temporary folder. It is one fixed folder, `grocery-compare-<user>` in the system's temporary directory, so the separate commands of a session share it; `--data DIR` picks another. Lookups refuse a folder whose last `update` ran on an earlier day. No rule may depend on an earlier run. The count-drop check compares with expected counts shipped in `stores.json`, not with the last run.
 - The saved lists may not persist. `products save` writes this run's copy; the agent also keeps new finds in its memory and shows them to the user, who adds them to the next version of the skill.
 - A blocked host is told apart from a store's own refusal. A proxy refusal ("ProxyError: Tunnel connection failed: 403 Forbidden") gives one error that names the host and lists the three hosts to allow: `prices.shufersal.co.il`, `pricesprodpublic.blob.core.windows.net` (Shufersal's .gz files) and `url.publishedprices.co.il`. A store's own error (an HTTP status from the store) stays a FAILED store with its reason. The other stores are still collected; the blocked store shows status BLOCKED, and `update` exits 4 at the end with the message (corrected 16 December: "stops the run" would have thrown away the stores that answered). A host that does not resolve is a FAILED store whose reason names the host to allow.
 - Nothing in the script or in `SKILL.md` and `NEW-PRODUCT.md` names an agent product. Product-specific setup lives only in the sections below.
-- Preferences and purchases live in the agent's own long-term memory, never in a file on its computer. The two agents share no memory, so the deal watch runs on one of them only.
+- Preferences and purchases live in the agent's own long-term memory, never in a file on its computer.
 
 **How the skill reaches the agent:** GitHub holds the master copy of the skill folder (`SKILL.md`, `NEW-PRODUCT.md`, `BUILD-SPEC.md`, `products.json`, `stores.json`, `scripts/collect.py`). The user downloads it as a ZIP and uploads it in the agent's settings, or gives the agent the repo link and the agent downloads the repo itself (`README.md`, "Start from the repo link"). A new version is a new upload or a new download. Deliver the script only as a file: code pasted into a chat can have its URLs turned into Markdown links, which breaks it.
 
@@ -29,14 +29,6 @@ The agent runs the script on its own computer. The tests on 16 December 2026 cho
 - Setup: the skill ZIP uploaded in Claude's settings; the three hosts added to the network allowlist the user controls.
 - Tested by the user on 16 December 2026, on Duet's computer: Python 3.13.18 on Linux x86_64 runs; third-party packages unknown. Duet states that its computer is wiped after a period without activity. With the three hosts allowed, code reached them and parsed real downloads: Shufersal 011 with 5,631 items, Tiv Taam 073 with 4,715, AM:PM 578 with 4,795. A host not on the allowlist fails with "ProxyError: Tunnel connection failed: 403 Forbidden". `raw.githubusercontent.com` also answers.
 - Not yet tried: Rami Levy's sign-in, Shufersal Online 413, the deal files and change files, a script bundled in an uploaded skill, memory, and a silent scheduled task (`DUET-TEST.md`).
-
-### Dot (ChatGPT)
-
-- OpenAI's help page lists custom skills for Business, Enterprise, Healthcare and Edu plans, so uploading the skill on a personal plan (Plus) is unconfirmed.
-- Tested by the user on 16 December 2026 on its cloud computer (ChatGPT Plus): Python 3.12.16 on Linux x86_64 runs. Shufersal 011 downloaded and parsed with 5,631 items, so both Shufersal hosts are reachable. The dot's own sign-in code did not sign in (the missing token of rule 23). The user then ran the reference sign-in code on it: Tiv Taam 073 with 4,715 items, AM:PM 578 with 4,795 and Rami Levy Online 039 with 15,592 (the ZIP named .gz) downloaded and parsed. So the dot's computer reaches all three hosts. The dot says not to count on temporary files lasting until tomorrow, so the empty-disk rule covers both agents.
-- Still open: installing the skill on Plus, Shufersal Online 413, deal and change files, memory, and the scheduled task.
-- Fallbacks: give it the skill folder another way, or run it as a local skill on the user's Mac.
-- A dot's saved notes cannot be viewed or edited by the user; `SKILL.md` therefore has the agent list its grocery facts on request, replace a corrected fact, and prefer what the user says now.
 
 ### Fallback: GitHub job
 
@@ -168,7 +160,7 @@ Matching: ignore case, and treat the Hebrew quote marks (`"`, `״`, `'`, `׳`) a
 20. **Club by text.** A deal whose text or remarks name a club, card or tier (מועדון, תו זהב, פלטינה, כרטיס, אשראי) is a club deal whatever its club field says, with `club_by_text` set. Seen: Shufersal "תו זהב 5%" deals with an empty club field.
 21. **Impossible sizes.** A size or price per unit that cannot be true is shown as unknown, never used to compare (rule in "Saved product lists", Table).
 22. **Ways, not choices.** `basket` computes the cheapest ways to reach an amount, and `list total` the cheapest local split, from prices and recorded choices. Both are arithmetic; the agent still chooses. Seen in the trials: agents missed a cheaper way to an amount through a multi-pack deal on smaller packs, and advised a walk that was not the cheapest split.
-23. **Portal sign-in.** `url.publishedprices.co.il` needs the token from the `csrftoken` meta tag of `/login`, posted to `/login/user` with the user name, an empty password and the token, with cookies kept. Without the token the portal answers 200 and stays on `/login/user`, which is how the dot's code failed. Success lands on `/file`; the file list request (`/file/json/dir`) needs the token from that page. A response still on a `/login` address is reported as "not signed in" (store FAILED with that reason), never as "no files".
+23. **Portal sign-in.** `url.publishedprices.co.il` needs the token from the `csrftoken` meta tag of `/login`, posted to `/login/user` with the user name, an empty password and the token, with cookies kept. Without the token the portal answers 200 and stays on `/login/user`, which is how a first sign-in attempt failed. Success lands on `/file`; the file list request (`/file/json/dir`) needs the token from that page. A response still on a `/login` address is reported as "not signed in" (store FAILED with that reason), never as "no files".
 24. **File format from the bytes.** Detect the compression from the first bytes, never from the name: Rami Levy Online's full price file is named `pricefull7290058140886-039-<YYYYMMDDHHMM>.gz` (lowercase, no sub-chain part), yet its content is a ZIP archive (starts with `PK`); a gzip file starts with bytes 1F 8B; anything else is read as plain XML. Older days stay listed, so pick the newest by the date in the name (rule 11). The reference code also removes null bytes from the XML before parsing.
 
 25. **Skipped stores.** `basket --skip ID` leaves a store out; a FAILED store is left out the same way. Neither enters the working list: `list check` asks nothing for it, and `list total` leaves it out of the totals, `common_items` and the walking line, naming it once.
@@ -225,7 +217,7 @@ A host blocked by the computer's network allowlist gives exit 4 and one message 
 
 A lookup names the stores it could not search ("NOT SEARCHED"), so "not found" is never "not searched". With no store at all, `basket`, the lookups, `list check` and `list total` exit 1.
 
-Each store's status line: status, reasons, "as of" time, full and change files applied, product count, expected count, deal counts (rule 3), unknown-value count. The exit code is 0 only when every store is OK, and 1 otherwise (2 for a wrong command).
+Each store's status line: status, reasons, "as of" time, full and change files applied, product count, expected count, deal counts (rule 3), unknown-value count. The exit code is 0 when every store has prices (OK, STALE or PARTIAL, each with its status printed), and 1 when a store FAILED (2 for a wrong command; corrected 16 December: exit 1 for PARTIAL read as a failure).
 
 ## Tests
 
@@ -312,10 +304,10 @@ Products and barcodes change over time, so a confirmed product missing from toda
 - **Do change files remove products?** No removal was seen. Check whether a status field marks one.
 - **Tiv Taam** published no change files on 15 Dec. Unknown whether it ever does.
 - **Reward meaning** tables come from one day's files. Each new reward type, chain or format goes into the table only after its text is checked against its fields.
-- **Reach from outside Israel.** Duet's computer reached Shufersal and the portal (16 December). A dot's computer reached all three hosts, Rami Levy included, with the reference sign-in code. A GitHub runner is untested. Carrefour will probably refuse them; it then stays FAILED, or needs a computer in Israel.
-- **Duet:** Rami Levy's sign-in, Shufersal Online, deal and change files, a bundled script, memory and a silent scheduled task are untested (`DUET-TEST.md`). **Dot:** installing the skill on Plus, Shufersal Online, deal and change files, memory and the scheduled task are untested.
+- **Reach from outside Israel.** Duet's computer reached Shufersal and the portal (16 December). A GitHub runner is untested. Carrefour will probably refuse them; it then stays FAILED, or needs a computer in Israel.
+- **Duet:** Rami Levy's sign-in, Shufersal Online, deal and change files, a bundled script, memory and a silent scheduled task are untested (`DUET-TEST.md`).
 - **The 10% count-drop limit** is a first guess, to be set after a week of runs.
-- **Helpers.** Whether either agent can start a helper that runs `search --by helper` on the same working list is unknown; without one, the agent runs the second search itself with new words.
+- **Helpers.** Whether the agent can start a helper that runs `search --by helper` on the same working list is unknown; without one, the agent runs the second search itself with new words.
 - **Shared-barcode test** (rule 15) is a first rule; check it against the tests' cross-store matches before relying on it.
 - **Upkeep words.** `other_matches` grows with broad words (about 9,000 codes across 82 lists today). Whether new products show up in time, and how often a list needs a full search again, is unknown until the lists have aged.
 - **Basket output size.** About 81 KB for 12 lines. Lines whose list is much wider than the line (cottage for "cottage 5%", milk for "milk 3%") carry rows the agent will not choose, and their ways may show other fats or sizes first.

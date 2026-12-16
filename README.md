@@ -6,7 +6,7 @@ A skill for an always-on AI agent. The user sends a grocery list, and the agent 
 
 - `SKILL.md`: what the agent reads and follows.
 - `NEW-PRODUCT.md`: how the agent searches for a product with no saved list.
-- `scripts/collect.py`: downloads the official price files, then collects, records and adds up. Python 3.12 or newer, standard library only.
+- `scripts/collect.py`: downloads the official price files, then collects, records and adds up. Python 3.9 or newer, standard library only (the tests pass on Python 3.9.6 and 3.12, the lowest and newest versions tested).
 - `stores.json`: store sources, delivery fees and the meaning tables the script reads.
 - `products.json`: the saved product lists, with the matching products in each store.
 - `BUILD-SPEC.md`: what the script must do, and the setup for each agent.
