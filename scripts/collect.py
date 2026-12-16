@@ -2004,6 +2004,11 @@ def comparable_size(r, kind, med, alike):
     per = r["shelf_price"] / sb if r.get("shelf_price") and sb else None
     m_ = (med or {}).get("per kilo" if basis == "kg" else "per litre")
     if not per or (m_ and (per > 10 * m_ or per < m_ / 10)):
+        v, b = name_size(r)                       # "200 גרם" in the name, 200 kilos in the file: the name, said so
+        pv = r["shelf_price"] / v if v and r.get("shelf_price") else None
+        if v and pv and (b == kind or alike) and not (m_ and (pv > 10 * m_ or pv < m_ / 10)) and abs(v - sb) > 0.03 * v:
+            return v, ", ".join(filter(None, [f"size from the name; the file says {sb:g} {basis}",
+                                              "" if b == kind else ("ml read as g" if b == "l" else "g read as ml")]))
         return None, f"the size ({sb:g} {basis}) is out of line with the line's price per {'kilo' if basis == 'kg' else 'litre'}"
     return sb, note
 
@@ -2252,6 +2257,10 @@ def cmd_basket(args, paths):
                         wts[sid].append((round(r["shelf_price"] * a, 2), f"{a:g} kg × {r['shelf_price']:.2f} {r['barcode']} {nm}"))
                         for cost, calc, ref in weight_deals(book, sid, r, a, skipped[sid]):
                             wts[sid].append((cost, f"{calc} [{ref}] {r['barcode']} {nm}"))
+                    else:
+                        not_comparable[sid].append((f"sold by weight at {r['shelf_price']:.2f}/kg; the amount is in "
+                                                    f"{'items' if amount['kind'] == 'units' else 'packs'}: ask for kilos",
+                                                    f"{r['shelf_price']:.2f}/kg {r['barcode']} {nm}"))
                     continue
                 sb, basis = size_in_basis(r)
                 q = None

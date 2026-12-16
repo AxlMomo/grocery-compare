@@ -1581,6 +1581,17 @@ class Review4(unittest.TestCase):
         self.assertIn("7290112005052", L["other_matches"])
         self.assertEqual(L["large"], "kg")
 
+    def test_t10_found_by_the_new_sweep_check(self):
+        m = G["mod"]
+        cup = dict(name="יוגורט תנובה נטול לקטוז 3% שומן 200 גרם", description="", quantity="200", unit='ק"ג', shelf_price=5.3,
+                   sold_by_weight=False)
+        sz, note = m.comparable_size(cup, "kg", {"per kilo": 20.0}, False)      # the file says 200 kilos
+        self.assertEqual(sz, 0.2)
+        self.assertIn("size from the name; the file says 200 kg", note)
+        blk = line_block(basket_text("t10", "red_pepper:10u", full=False), "red_pepper")
+        self.assertNotIn("none from counted products", blk)
+        self.assertRegex(blk, r"(?m)^not comparable SH: \d+ fitting products .*sold by weight at [\d.]+/kg; the amount is in items: ask for kilos")
+
     def test_t9_sweep_lists_cheaper_products_and_empty_stores(self):
         p = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "sweep.py"), "--help"], capture_output=True, text=True)
         self.assertIn("cheaper product", p.stdout)
