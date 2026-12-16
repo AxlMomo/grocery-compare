@@ -9,13 +9,13 @@ Build the most affordable basket that still gives the user what they meant. You 
 
 ## Who does what
 
-The script is `scripts/collect.py` in this skill's folder; run it with Python 3.12 or newer on your computer. `--help` lists the commands, and `<command> --help` explains each one and its output. `update` downloads today's files into a temporary folder and the other commands read them there; nothing is kept between sessions. It never ranks, filters or shortens, and prints a count with every list. It gives each store's status (OK, STALE, PARTIAL, FAILED or BLOCKED) with its reason and "as of" time; the saved lists in `products.json` (for each common product, the codes that fit in each store); `basket`, with prices, deals, tags and the cheapest ways to reach each amount; and the working list of your outcomes, choices and totals.
+The script is `scripts/collect.py` in this skill's folder; run it with Python 3.12 or newer on your computer. `--help` and `<command> --help` explain the commands and their output. `update` downloads today's files to a temporary folder for the other commands; nothing is kept between sessions. It never ranks, filters or shortens, and prints a count with every list. It gives each store's status (OK, STALE, PARTIAL, FAILED or BLOCKED) with its reason and "as of" time; the saved lists (`products.json`: for each common product, the codes that fit in each store); `basket`, with prices, deals, tags and the cheapest ways to each amount; and the working list of your outcomes, choices and totals.
 
-You decide what the user meant, which products fit, what each deal is worth, the basket, the suggestions and what to remember. Copy every price from the script. `BUILD-SPEC.md` explains any output field that puzzles you.
+You decide what the user meant, which products fit, what each deal is worth, the basket, the suggestions and what to remember. Copy every price from the script. `BUILD-SPEC.md` explains puzzling output fields.
 
 ## Memory
 
-Keep grocery facts in your own long-term memory under "Groceries", never in a file: your computer may be wiped. Keep only what the user said or did; your deductions are not facts:
+Keep grocery facts in your long-term memory under "Groceries", never in a file: your computer may be wiped. Keep only what the user said or did; your deductions are not facts:
 - clubs (with the chain) and confirmed coupons
 - confirmed products and brand rules with barcodes, and allowances ("frozen chicken is fine")
 - purchases: date, store, products, price paid
@@ -39,24 +39,24 @@ For each line, write down what is fixed and what is open.
 - **Ground meat for kebab or hamburger** may hold lamb or added fat: state the doubt.
 - No amount: what the user usually buys; with no history, 1 kg of a vegetable or fruit, 2 kg of potatoes, half a kilo of lemons or fish, one pack of a packaged product, stated.
 - A count of loose produce ("cucumber - 6") becomes a weight with the estimate in `products.json` (or one you choose and state), the same in every store; mark it ≈.
-- A count with no size ("3"): packs of the list's common size, with other sizes shown apart.
-- **"Large pack":** one amount in every store, set by the largest pack any store sells, reached with the cheapest mix of packs and deals, compared per bag or unit, and stated in the answer.
+- A count with no size ("3"): packs of the list's common size; a size cheaper per kilo is shown beside them.
+- **"Large pack":** one amount in every store, set by the largest pack any store sells, reached with the cheapest mix of packs and deals, compared per bag or unit, and stated in the answer. The script prints how it set it; the amount bought can be a little more, because of pack sizes.
 
 Map each line to the saved list whose "fits" covers it (`products`); narrow a wider list when you choose (the cottage list holds every fat). A line with no fitting list follows `NEW-PRODUCT.md`.
 
 ### 3. Collect
-Run `update`, then one `basket` for all mapped lines, with each line's amount and the user's clubs as `--clubs CHAIN:ID` (`basket --help`). A FAILED store is left out by itself. It starts the working list. Read every row, in every store:
+Run `update`, then one `basket` for all mapped lines, with each line's amount and the user's clubs as `--clubs CHAIN:ID`. A FAILED store is left out by itself. It starts the working list. Read every row, in every store:
 - **On a hand-checked list, a product counts** unless its name contradicts the line. Salmon: coho ("קוהו", "אלתית קוהו") is salmon. State a species or origin only when the name gives it.
 - **Tags and doubts:** state the caveat, with the next product's cost.
 - **Unsure:** may not fit. Settle it from its name with `list mark`, or keep it unsure with `--show` when it is cheaper than your choice. A product made unsure by its list's tags is shown and never counted.
 - **"unknown"** size or price per unit: impossible in the source; compare by pack and count only. **"check size":** the price per item is out of line; say so before relying on it.
 - **Less checked** lists had one review: read them with more care.
-- **New** products: decide whether each fits, with `list mark`. **Gone** codes: note them.
+- **New** products: decide whether each fits, with `list mark`; "unlikely new" ones only when one fits. **Gone** codes: note them.
 
 After the answer, run `products save` for your upkeep decisions, and keep the same finds in memory for the user.
 
 ### 4. Make amounts comparable
-- Choose by the cost of the amount you will actually buy, using the `ways` rows (deals included) as a check, not as the choice; use price per unit to compare and explain.
+- Choose by the cost of the amount you will actually buy, using the `ways` rows as a check, not as the choice. Read the deals and the count-unknown products listed beside them. Use price per unit to compare and explain.
 - Check the price per kilo against the name and pack size. A meat tray's weight varies and a whole fillet may weigh more than asked: mark such prices ≈.
 - Name what is left over when packs overshoot. A bigger pack cheaper per kilo is a suggestion, with the extra amount named.
 - When a different estimate would change the winner, say so.
@@ -82,7 +82,7 @@ Ask once: "Did you buy this, and where?" Save the answer.
 ## Deals
 
 Consider every deal on every fitting or unsure product; the counted price and the reason are yours.
-- Read the text first, then the fields; the same field means different things in different chains. When text and fields disagree, count the stricter reading and show both. Example: Shufersal's ground beef deal says "2 for ₪120" in its text and 1.5 kg for ₪90 in its fields.
+- Read the text first, then the fields; the same field means different things in different chains. When text and fields disagree, count the stricter reading and show both.
 - **Club deals:** a deal whose club field is set, or whose text names a club, card or tier (מועדון, תו זהב, פלטינה), is a club deal. It counts only when the user is in that club in that chain; otherwise offer it as a question.
 - Coupons the user has not confirmed stay outside the total. When one applies to a product in the basket, end the answer with one line: the product, the saving, and what they need to have.
 - A deal can cost more than the shelf price beside it: then count the shelf price.
@@ -107,10 +107,10 @@ Skip a FAILED store. Put everything in one message. Send a deal again only when 
 ## When something fails
 
 - **No store reachable:** stop and say so. Never fill missing prices from web searches, articles or memory.
-- **Host blocked:** `update` stops with exit code 4 and names the blocked host and every host to allow. Ask the user to allow it in your computer's network settings, then run again.
+- **Host blocked:** `update` exits 4 and names every host to allow. Ask the user to allow it in your computer's network settings, then run again.
 - **FAILED:** the script already retried. For an online store you may use its own site, marked as site prices; where site and file disagree, the site wins and a difference that matters is mentioned. Older prices only when the user agrees, with their date shown; never in the deal watch.
 - **STALE or PARTIAL:** use it, with the reason beside its total.
-- **Carrefour** is optional (`update --store carrefour`; the lookups then include it); from a cloud computer it usually shows as FAILED.
+- **Carrefour** is optional (`update --store carrefour`, then lookups include it); from a cloud computer it is usually FAILED.
 
 ## Limits
 
