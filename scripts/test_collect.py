@@ -299,8 +299,9 @@ def snapshot_repo():
     return snap
 
 
-def basket_text(*args, **kw):
-    code, out, err, _ = run("basket", *args, **kw)
+def basket_text(*args, full=True, **kw):
+    """basket's text; full=True adds --full (the table and every upkeep row), as the older tests read them."""
+    code, out, err, _ = run("basket", *args, *(["--full"] if full else []), **kw)
     if code != 0:
         raise AssertionError(f"basket failed: {code}\n{out[:500]}\n{err[-1500:]}")
     return out
@@ -318,7 +319,7 @@ class Update(unittest.TestCase):
 
     def test_00_update_ran(self):
         code, j, err = G["update"]
-        self.assertEqual(code, 1, err[-2000:])          # Shufersal 11 is PARTIAL, so not every store is OK
+        self.assertEqual(code, 0, err[-2000:])          # Shufersal 11 is PARTIAL: usable, so exit 0 with the status printed
         self.assertEqual(set(j["stores"]), {"shufersal", "shufersal_online", "tivtaam", "ampm", "ramilevy_online"})
         for sid, s in j["stores"].items():
             self.assertIn(s["status"], ("OK", "PARTIAL"), (sid, s["reasons"]))
@@ -796,7 +797,7 @@ class Basket(unittest.TestCase):
         self.assertRegex(sb, r"other sizes \w\w: .*vs the cheapest common-size way")
         m = G["mod"]
         self.assertEqual(m.count_of(dict(name="טונה בהירה במים", description="")), None)
-        self.assertEqual(m.count_of(dict(name="טונה 4*160 גרם", description="")), 4)
+        self.assertEqual(m.count_of(dict(name="טונה 4*160 גרם", description="", quantity="640", unit="גרם")), 4)
         self.assertEqual(m.count_of(dict(name="רביעיית טונה", description="")), 4)
 
     def test_57_skip(self):
@@ -1235,6 +1236,212 @@ class Review(unittest.TestCase):
             self.assertNotIn("Traceback", err)
             self.assertEqual(j["stores"]["tivtaam"]["status"], "OK")
         self.assertEqual(downloads() - before, one_run)          # the later updates wait, then find every file there
+
+
+class Review3(unittest.TestCase):
+    """Faults found in the second review on 16 December; each test fails without its fix."""
+
+    fake_book = Review.fake_book
+    deal = staticmethod(Review.deal)
+
+    def weighed(self, shelf, **kw):
+        return dict(dict(barcode="7290000000017", shelf_price=shelf, sold_by_weight=True, name="x", description=""), **kw)
+
+    def test_s1_by_weight_deals_use_the_price_per_kilo(self):
+        m = G["mod"]
+        turkey = self.weighed(111.0)
+        # "300 g for 22" is 73.33 a kilo: 1.5 kg costs 110.00, not 22 × 1.5 = 33.00
+        d = self.deal("1", "300ב22 פסטרמה/חזה הודו במשקל", [[dict(reward_type="10", min_qty="0.30", discounted_price="22.00",
+                                                                   discounted_unit_price="73.330", weighted="1")]])
+        got = m.weight_deals(self.fake_book("shufersal", d, [turkey]), "shufersal", turkey, 1.5, {})
+        self.assertEqual(got[0][0], 110.0)
+        # the fields say 50 a kilo, the text 73.33: not computed, named with the reason
+        d = self.deal("2", "300ב22 פסטרמה", [[dict(reward_type="10", min_qty="0.30", discounted_price="15.00",
+                                                   discounted_unit_price="50.000", weighted="1")]])
+        sk = {}
+        self.assertEqual(m.weight_deals(self.fake_book("shufersal", d, [turkey]), "shufersal", turkey, 1.5, sk), [])
+        self.assertIn("disagree", sk["2"])
+        # a one-group packed deal: "2 for 24" in the text, 2 for 20 in the fields
+        prod = dict(barcode="7290000000017", shelf_price=14.0, sold_by_weight=False, name="x", description="")
+        d = self.deal("3", "משחת שיניים לילדים 2 יח' ב-24 ש\"ח", [[dict(reward_type="1", min_qty="2", discounted_price="20")]])
+        sk = {}
+        self.assertEqual(m.deal_sets(self.fake_book("ramilevy_online", d, [prod]), "ramilevy_online", prod, sk), [])
+        self.assertIn("disagree", sk["3"])
+        # the live turkey line: 1.5 kg at Shufersal is 110.00
+        blk = line_block(basket_text("turkey", "sliced_turkey:1.5kg"), "sliced_turkey")
+        self.assertRegex(blk, r"(?m)^ways SH: 110\.00 = 1\.5 kg × 73\.33 ")
+
+    def test_s9_per_kilo_maximum_units_on_weighed_and_defaults(self):
+        m = G["mod"]
+        pepper = self.weighed(9.9)
+        d = self.deal("4", "קטיף 4.90 פלפל אדום", [[dict(reward_type="3", min_qty="0.10", max_qty="2", discounted_price="4.90",
+                                                         discounted_unit_price="4.900", weighted="1")]])
+        got = m.weight_deals(self.fake_book("shufersal", d, [pepper]), "shufersal", pepper, 3.0, {})
+        self.assertEqual(got[0][0], 19.7)                        # 2 kg at 4.90 and 1 kg at the shelf price, not 3 × 4.90
+        liver = self.weighed(19.9)
+        d = self.deal("5", "כבד עוף טרי 2 יח' ב-28 ש\"ח", [[dict(reward_type="1", min_qty="2", max_qty="6", discounted_price="28",
+                                                                discounted_unit_price="14")]])
+        sk = {}
+        self.assertEqual(m.weight_deals(self.fake_book("ramilevy_online", d, [liver]), "ramilevy_online", liver, 2.0, sk), [])
+        self.assertIn("counts units", sk["5"])                   # two units, not two kilos
+        # no amount for a list sold by weight: its default_amount, never one pack
+        doc = jload(G["products"])
+        self.assertEqual(doc["lists"]["salmon"]["default_amount"], "0.5kg")
+        out = basket_text("dflt", "salmon", "chicken_breast")
+        self.assertIn("amount: 0.5 kg (no amount given", out)
+        self.assertIn("amount: 1 kg (no amount given", line_block(out, "chicken_breast"))
+        self.assertRegex(line_block(out, "salmon"), r"(?m)^ways TT: [\d.]+ = 0\.5 kg × ")
+
+    def test_s2_counts_agree_with_the_file(self):
+        m = G["mod"]
+        row = lambda name, q, unit, pkg="1", desc="", store="x", code="": dict(name=name, description=desc, quantity=q, unit=unit,
+                                                                               units_in_package=pkg, store=store, barcode=code)
+        self.assertIsNone(m.count_of(row("כמון טחון 50 שקית רמילוי", "50", "גרם", "10")))         # 50 g, not 50 items
+        self.assertIsNone(m.count_of(row("צבר חומוס עם חריף חדש 12*375גרם", "375", "גרם", "12")))  # one tub from a carton of 12
+        self.assertIsNone(m.count_of(row("מי עדן 500 מ\"ל 24 יח' במגש פקק שטוח", "500", "מ\"ל", "24")))
+        self.assertIsNone(m.count_of(row("רדיד אלומיניום 0.3 * 60מ", "60.00", "מטרים")))
+        self.assertIsNone(m.count_of(row("בארכה טחינה עם שומשו", "500.00", "גרם", desc="בארכה טחינה עם שומשום מלא 12*5")))
+        self.assertEqual(m.count_of(row("אל סבון שלישיה 3 * 5", "1.50", "ליטר")), 3)                  # not 15
+        self.assertEqual(m.count_of(row("עין גדי מים מינרל. 6*2 ל", "12.00", "ליטר")), 6)            # six bottles of 2 l, not 12
+        self.assertEqual(m.count_of(row("יוגורט ביו 1.5% תנובה 8 * 150 גרם", "1.2", "ליטר", "3")), 8)
+        self.assertEqual(m.count_of(row("תה ירוק לימונית+לואיזה20", "30.00", "גרם")), 20)
+        self.assertEqual(m.count_of(row("נייר טואלט פסטל 32ג XPO", "573.00", "מטרים")), 32)
+        saved = dict(m._SHARED)
+        try:                                                      # another store's "12*200" is a carton: no count here
+            m._SHARED.clear()
+            m._SHARED["07290000000017"] = [row("טייסטרס צוייס", "200.00", "גרם", desc="טייסטרס צ'וייס 12*200גרם", store="ampm",
+                                                code="7290000000017")]
+            self.assertIsNone(m.count_of(row("קפה נמס טסטרס צ'ויס200ג", "200.00", "גרם", store="shufersal", code="7290000000017")))
+        finally:
+            m._SHARED.clear()
+            m._SHARED.update(saved)
+        # large: a list sold by weight or volume sets it in kilos or litres
+        doc = jload(G["products"])
+        self.assertEqual((doc["lists"]["cumin"]["large"], doc["lists"]["mineral_water"]["large"], doc["lists"]["pita"]["large"]),
+                         ("kg", "l", "items"))
+        out = basket_text("large", "cumin:large", "turmeric:large")
+        self.assertRegex(line_block(out, "cumin"), r"amount: large pack = [\d.]+ kg")
+        for b in ("cumin", "turmeric"):
+            cost = float(re.search(rf"(?m)^ways SH: ([\d.]+) = ", line_block(out, b)).group(1))
+            self.assertLess(cost, 60, b)                          # was 395.00 and 632.00: 50 and 80 "items" of 80 g
+
+    def test_s3_short_forms_of_thawed_and_frozen(self):
+        m = G["mod"]
+        self.assertTrue(m.STATE_TAGS[1][1].search("בשר טחון מעובד מופ מוכשר"))
+        self.assertTrue(m.STATE_TAGS[1][1].search("רוסטביף מוכשר מעובד מופש"))
+        self.assertFalse(m.STATE_TAGS[1][1].search("גבינה מופ.שומן מופחת"))
+        self.assertTrue(m.STATE_TAGS[0][1].search("בצק שמרים מרודד מוקפ"))
+        doc = jload(G["products"])
+        it = next(x for x in doc["lists"]["ground_beef"]["items"] if x["code"] == "7290009012866")
+        self.assertIn("thawed", it["tags"])
+        L = doc["lists"]["ground_beef"]
+        it["tags"] = []                                           # the name alone tags it, without the saved tag
+        p = os.path.join(G["tmp"], "products-mof.json")
+        jdump(doc, p)
+        blk = line_block(basket_text("mof", "ground_beef:1kg", products=p), "ground_beef")
+        row = re.search(r"(?m)^7290009012866 \|.*$", blk).group(0)
+        self.assertIn(" U", row)
+        self.assertTrue(row.endswith("T"), row)
+        self.assertEqual(L["unsure_tags"][:2], ["frozen", "thawed"])
+
+    def test_s4_whole_piece_above_the_amount(self):
+        m = G["mod"]
+        self.assertEqual(m.piece_kg(dict(name="סלמון קוהו פילה 1.4-1.8", description="")), (1.4, 1.8))
+        self.assertIsNone(m.piece_kg(dict(name="פילה אמנון קפוא 7-9", description="")))
+        blk = line_block(basket_text("piece", "salmon:0.5kg"), "salmon")
+        self.assertNotRegex(re.search(r"(?m)^ways TT: .*$", blk).group(0), "7290001918951")
+        self.assertRegex(blk, r"(?m)^whole pieces TT: 1, .*118\.86 = 1 whole piece of 1\.4-1\.8 kg, priced at the smallest: "
+                              r"1\.4 kg × 84\.90 \(\+0\.9 kg over 0\.5 kg\) \| 7290001918951 ")
+
+    def test_s5_same_amount_in_one_bigger_pack(self):
+        blk = line_block(basket_text("coffee2", "turkish_coffee:2"), "turkish_coffee")
+        line = re.search(r"(?m)^ways \(common size 100 g\) RL: .*$", blk).group(0)
+        self.assertRegex(line, r"^ways \(common size 100 g\) RL: 20\.00 = 2 × 10\.00 = 2 packs .*\|\| SAME AMOUNT IN BIGGER PACKS "
+                               r"12\.90 = 1 × 12\.90 = 1 packs \| 7290005201882 .*\(1 × 200 g = 200 g; the first way: 2 × 100 g = 200 g for 20\.00\)")
+        skill = open(os.path.join(ROOT, "SKILL.md"), encoding="utf-8").read()
+        self.assertIn("same total amount", skill)
+
+    def test_s6_choose_a_mix_for_one_line(self):
+        out = basket_text("mixb", "cumin:large")
+        rows = [ln for ln in run("list", "show", "cumin", "--store", "RL", "--basket", "mixb")[1].splitlines()[1:] if ln.startswith("ACCEPT")]
+        a, b = (ln.split(" | ")[1].split()[1] for ln in rows[:2])
+        jrun("list", "choose", "cumin", "RL", a, "--qty", "1", "--basket", "mixb")
+        code, j, _ = jrun("list", "choose", "cumin", "RL", b, "--qty", "2", "--add", "--basket", "mixb")
+        self.assertIn("the line's mix in RL: 2 products", j["recorded"][0])
+        w = jload(os.path.join(G["data"], "work", "mixb.json"))
+        ch = w["lines"]["cumin"]["choices"]["ramilevy_online"]
+        self.assertEqual([p["code"] for p in ch["parts"]], [a, b])
+        self.assertAlmostEqual(ch["cost"], sum(p["cost"] for p in ch["parts"]), 2)
+        jrun("list", "choose", "cumin", "RL", a, "--qty", "1", "--basket", "mixb")      # without --add: replaced
+        w = jload(os.path.join(G["data"], "work", "mixb.json"))
+        self.assertNotIn("parts", w["lines"]["cumin"]["choices"]["ramilevy_online"])
+
+    def test_s7_products_word_and_search_hint(self):
+        for word in ("ביצה", "ביצים", "eggs", "egg"):
+            code, out, err, _ = run("products", word)
+            self.assertEqual(code, 0, err)
+            j = json.loads(out.splitlines()[0])
+            self.assertIn("eggs_L", out, word)
+            self.assertLess(j["count"], j["of"])
+        code, j, err = jrun("search", "ביצים")
+        self.assertIn("eggs_L", j["saved_lists_that_may_fit"])
+        self.assertIn("SAVED LISTS THAT MAY FIT: eggs_L", err)
+
+    def test_s8_short_output_drops_nothing_without_a_count(self):
+        args = ("short", "cottage:3", "salmon:0.5kg", "turkish_coffee:2", "trash_bags:50u", "pita:10u")
+        short = basket_text(*args, full=False)
+        full = basket_text(*args)
+        self.assertLess(len(short.splitlines()), len(full.splitlines()) / 2)
+        for lid in ("cottage", "salmon", "turkish_coffee", "trash_bags", "pita"):
+            b = line_block(short, lid)
+            n = int(re.search(r"(?m)^count: (\d+) products", line_block(full, lid)).group(1))
+            self.assertRegex(b, rf"(?m)^table: {n} products, not printed: `list show {lid} --basket short`")
+            for wl in re.findall(r"(?m)^ways .*$", line_block(full, lid)):
+                self.assertIn(wl, b)                                         # every ways line is the same
+            for m_ in re.finditer(r"(?m)^could be cheaper (\w\w): (\d+) of (\d+) .*$", b):
+                if int(m_.group(2)) < int(m_.group(3)):
+                    self.assertIn(f"`list show {lid} --store {m_.group(1)} --basket short`", m_.group(0))
+        self.assertEqual(short.strip().splitlines()[-1], full.strip().splitlines()[-1])     # the same counts
+        hidden = re.search(r"(?m)^(\d+) more usable deals on rows not printed", short)
+        shown = len(re.findall(r"(?m)^[A-Z]{2}\d+ \(", short))
+        self.assertEqual(shown + (int(hidden.group(1)) if hidden else 0), len(re.findall(r"(?m)^[A-Z]{2}\d+ \(", full)))
+
+    def test_s9_condition_and_reward_across_two_products(self):
+        m = G["mod"]
+        a = dict(barcode="7290000000017", shelf_price=20.0, sold_by_weight=False, name="a", description="")
+        b = dict(barcode="7290000000024", shelf_price=12.0, sold_by_weight=False, name="b", description="")
+        d = self.deal("9", "1+1 על המגוון", [[dict(reward_type="0")], [dict(barcode="7290000000024", reward_type="10", discount_rate="100")]])
+        book = self.fake_book("tivtaam", d, [a, b])
+        pool = [(1, 20.0, "20.00", a["barcode"], "a", None, a, None), (1, 12.0, "12.00", b["barcode"], "b", None, b, None)]
+        sk = {"9": "this product is in one group only"}
+        m.cross_sets(book, "tivtaam", pool, sk)
+        self.assertEqual(pool[-1][:2], (2, 20.0))                # buy a, get b free: two products for 20.00
+        self.assertNotIn("9", sk)
+        self.assertEqual(m.cheapest_mix([o[:6] for o in m.mix_pool(pool)], 2)[0], 20.0)
+
+    def test_s10_partial_is_not_a_failure(self):
+        self.assertEqual(G["update"][0], 0)
+        self.assertEqual(G["update"][1]["stores"]["shufersal"]["status"], "PARTIAL")
+        readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
+        self.assertRegex(readme, r"Python 3\.9")
+
+    def test_s11_bag_sizes_and_pita_kinds(self):
+        doc = jload(G["products"])
+        tb = doc["lists"]["trash_bags"]["items"]
+        self.assertTrue(all(any(t.startswith("bag_") for t in it.get("tags", [])) for it in tb))
+        self.assertIn("bag_xxl", next(it for it in tb if it["code"] == "7296073731726")["tags"])
+        self.assertEqual(doc["lists"]["pita"]["unsure_tags"], ["mini", "spelt"])
+        blk = line_block(basket_text("pitas", "pita:10u"), "pita")
+        ways = " ".join(re.findall(r"(?m)^ways .*$", blk))
+        self.assertNotIn("כוסמין", ways)
+        self.assertNotRegex(ways, r"מיני|ביס")
+        blk = line_block(basket_text("bags", "trash_bags:50u"), "trash_bags")
+        self.assertRegex(re.search(r"(?m)^ways SH: .*$", blk).group(0), r"\[(2X|X|Lg|Md|Sm|\?S)\]")
+
+    def test_s12_public_text(self):
+        doc = jload(os.path.join(ROOT, "tests", "user-14.json"))
+        self.assertNotIn("user's own", json.dumps(doc, ensure_ascii=False))
+        self.assertNotIn("ChatGPT", open(os.path.join(ROOT, "BUILD-SPEC.md"), encoding="utf-8").read())
 
 
 class Help(unittest.TestCase):

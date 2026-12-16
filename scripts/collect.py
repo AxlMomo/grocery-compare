@@ -835,7 +835,7 @@ def cmd_update(args, paths):
                               message=f"Blocked by this computer's network settings: {', '.join(sorted(blocked))}. "
                                       f"Allow these hosts, then run update again: {', '.join(hosts)}.")
     write_atomic(paths.status, json.dumps(doc, ensure_ascii=False, indent=1).encode("utf-8"))
-    code = 4 if blocked else (0 if all(res[k]["status"] == "OK" for k in ids) else 1)
+    code = 4 if blocked else (1 if any(res[k]["status"] == "FAILED" for k in ids) else 0)   # STALE and PARTIAL are usable
     line = "count: " + str(len(res)) + " stores; " + ", ".join(f"{SHORT[k]} {v['status']} {v.get('product_count', 0)} products"
                                                              + ("" if k in ids else " (earlier today)") for k, v in res.items())
     if blocked:
@@ -1179,6 +1179,11 @@ def amount_cost(p, amount, items, kind):
     return None
 
 
+def parts_of(ch):
+    """the products of one line's choice in one store: one, or several for a mix (list choose --add)."""
+    return ch.get("parts") or [ch]
+
+
 def check_work(w):
     """Rule 29: every test from the first call."""
     fails = []
@@ -1201,31 +1206,42 @@ def check_work(w):
                 continue
             if ch.get("missing"):
                 continue
-            chosen = L["products"].get(f"{sid}:{ch['code']}")
-            if not chosen:
-                fails.append(f"{lid}: {SHORT[sid]} choice {ch['code']} is not on the line")
+            parts, chosen_all, bad = parts_of(ch), [], False
+            for pt in parts:
+                chosen = L["products"].get(f"{sid}:{pt['code']}")
+                if not chosen:
+                    fails.append(f"{lid}: {SHORT[sid]} choice {pt['code']} is not on the line")
+                    bad = True
+                    continue
+                chosen_all.append((pt, chosen))
+                if chosen["outcome"] != "accept":
+                    why = "unsure by the list's tags: never counted unless the user asked for it" if chosen.get("by_rule") else "unsure"
+                    fails.append(f"{lid}: {SHORT[sid]} choice {pt['code']} is {chosen['outcome'] or 'open'} ({why}); "
+                                 f"choose another, or `list mark {lid} accept {pt['code']}@{SHORT[sid]}` when it fits")
+                if pt.get("deal") and pt["deal"] not in chosen["deals"]:
+                    fails.append(f"{lid}: {SHORT[sid]} deal {pt['deal']} is not attached to {pt['code']}")
+            if bad or not chosen_all:
                 continue
-            if chosen["outcome"] != "accept":
-                why = "unsure by the list's tags: never counted unless the user asked for it" if chosen.get("by_rule") else "unsure"
-                fails.append(f"{lid}: {SHORT[sid]} choice {ch['code']} is {chosen['outcome'] or 'open'} ({why}); "
-                             f"choose another, or `list mark {lid} accept {ch['code']}@{SHORT[sid]}` when it fits")
-            if ch.get("deal") and ch["deal"] not in chosen["deals"]:
-                fails.append(f"{lid}: {SHORT[sid]} deal {ch['deal']} is not attached to {ch['code']}")
             # an unsure product cheaper than the choice, by the cost of the amount chosen, must be marked --show
             amt = dict(packs=None, kg=None, basis=None, value=None)
             items = None
-            if chosen["sold_by_weight"]:
-                amt.update(kg=ch["qty"], basis="kg", value=ch["qty"])
+            weighed = [pt for pt, c in chosen_all if c["sold_by_weight"]]
+            packed = [(pt, c) for pt, c in chosen_all if not c["sold_by_weight"]]
+            if weighed:
+                kg = sum(pt["qty"] for pt in weighed) + sum((c.get("size_value") or 0) * pt["qty"] for pt, c in packed
+                                                             if c.get("size_basis") == "kg")
+                amt.update(kg=kg, basis="kg", value=kg)
             else:
-                amt["packs"] = ch["qty"]
-                if chosen.get("size_value"):
-                    amt["basis"], amt["value"] = chosen["size_basis"], chosen["size_value"] * ch["qty"]
-                if chosen.get("items") or L.get("amount_kind") == "units":
-                    items = (chosen.get("items") or 1) * ch["qty"]
+                amt["packs"] = sum(pt["qty"] for pt, c in packed)
+                if all(c.get("size_value") for pt, c in packed) and len({c.get("size_basis") for pt, c in packed}) == 1:
+                    amt["basis"], amt["value"] = packed[0][1]["size_basis"], sum(c["size_value"] * pt["qty"] for pt, c in packed)
+                if all(c.get("items") for pt, c in packed):     # count unknown: compared by size, never as one item
+                    items = sum(c["items"] * pt["qty"] for pt, c in packed)
+            mine = {f"{sid}:{pt['code']}" for pt in parts}
             for key, p in L["products"].items():
-                if p["store"] != sid or p["outcome"] != "unsure" or p["show"] or key == f"{sid}:{ch['code']}":
+                if p["store"] != sid or p["outcome"] != "unsure" or p["show"] or key in mine:
                     continue
-                c = amount_cost(p, amt, items, L.get("amount_kind") or ("kg" if chosen["sold_by_weight"] else "pack"))
+                c = amount_cost(p, amt, items, L.get("amount_kind") or ("kg" if weighed else "pack"))
                 if c is not None and c < ch["cost"] - 0.005:
                     fails.append(f"{lid}: {SHORT[sid]} {p['code']} {p['name']} is unsure and costs {c:.2f} for the same amount, "
                                  f"less than the choice ({ch['cost']:.2f}); settle it (list mark) or mark it --show")
@@ -1233,73 +1249,143 @@ def check_work(w):
 
 
 # ---------------------------------------------------------------- basket
-COUNT_RE = re.compile(r"(?<![\d.])(\d+)\s*(?:שקיקים|שקיקי|שקיות|שקיק|שק|ש(?=\s|$|\*|\)|-)|יחידות|יח|י(?![א-ת])|גלילים|גלילי|גליל|גל"
-                      r"|מעטפות|מעט|פירמידות|ביצים|ביצי|פיתות|פחיות)")
-COUNT_WORDS = [(r"עשירי(?:י|ה)|עשירית", 10), (r"שמיני(?:י|ה)|שמינית", 8), (r"שישי(?:י|ה)", 6),
-               (r"רביעי(?:י|ה)|רביעית|רבעי(?:ות|יה|ה)", 4), (r"שלישי(?:י|ה)", 3), (r"(?<![א-ת])זוג(?![א-ת])", 2)]
-PAIR_RE = re.compile(r'(\d+(?:\.\d+)?)\s*(גרם|גר|ג|g|מ"ל|מל)?\s*[*xX×]\s*(\d+(?:\.\d+)?)\s*(גרם|גר|ג|g|מ"ל|מל)?')
+COUNT_RE = re.compile(r"(?<![\d.])(\d+)\s*(?:שקיקים|שקיקי|שקיות|שקיק|שק(?!י)|ש(?=\s|$|\*|\)|-)|יחידות|יח|י(?![א-ת])|גלילים|גלילי|גליל|גל"
+                      r"|מעטפות|מעט|פירמידות|ביצים|ביצי|פיתות|פיתה|פחיות|מגבות)")
+COUNT_WORDS = [(r"עשירי(?:י|ה|ות)|עשירית", 10), (r"שמיני(?:י|ה|ות)|שמינית", 8), (r"שישי(?:י|ה|ות)", 6),
+               (r"רביעי(?:י|ה|ות)|רביעית|רבעי(?:ות|יה|ה)", 4), (r"שלישי(?:י|ה|ות)", 3), (r"(?<![א-ת])זוג(?![א-ת])", 2)]
+PAIR_RE = re.compile(r'(\d+(?:\.\d+)?)\s*(גרם|גר|ג|g|מ"ל|מל|ליטר|ליט|ל(?![א-ת])|ק"ג)?\s*[*xX×]\s*(\d+(?:\.\d+)?)\s*(גרם|גר|ג|g|מ"ל|מל|ליטר|ליט|ל(?![א-ת])|ק"ג)?')
 WEIGHT_RE = re.compile(r'\d\s*(?:גרם|גר|ג(?![א-ת])|g\b|ק"ג|קג|מ"ל|מל(?![א-ת])|ליטר)')
 EGG_SIZES = {6, 10, 12, 15, 18, 20, 24, 30}
 _SHARED = {}        # shared barcode -> rows in every store, set by World (rule 15)
 
 
-def count_in_text(t, weight_given=False):
-    """items in a pack (bags, rolls, cans, eggs, pitas), read from one name; None when not stated.
-    weight_given: the name or description states a weight, so a bare number is not read as a count of bags."""
+SIZE_RE = re.compile(r'(\d+(?:\.\d+)?)\s*(גרם|גר|ג(?![א-ת])|g\b|ק"ג|קג|מ"ל|מל(?![א-ת])|ליטר|ליט|ל(?![א-ת]))')
+
+
+def size_word(v, unit):
+    """a size written in a name, in kilos or litres: (value, basis); a number without a unit stays as written (basis None)."""
+    if not unit:
+        return v, None
+    if unit in ('ק"ג', "קג"):
+        return v, "kg"
+    if unit in ("ליטר", "ליט", "ל"):
+        return v, "l"
+    return v / 1000, ("l" if unit in ('מ"ל', "מל") else "kg")
+
+
+def count_reads(t, weight_given=False):
+    """Every reading of items in a pack (bags, rolls, cans, eggs, pitas) in one name, best first:
+    (count, how, size of one item or None). how: 'word' (a word for items says it), 'pair' ("4*160"), 'bare' (a number alone)."""
     if not t:
-        return None
-    t = html.unescape(t)
+        return []
+    t = html.unescape(t).translate(QUOTES)
+    sizes = [(float(m.group(1)), m.group(2)) for m in SIZE_RE.finditer(t)]
+    each = size_word(*sizes[0]) if sizes else None
+    res = []
     if "טואלט" in t or "מגבות" in t:
         ms = [int(x) for x in re.findall(r"(?<![\d.])(\d{1,2})(?![\d.%])(?!\s*שכב)", t)]
         ms = [x for x in ms if 4 <= x <= 64]
         if ms:
-            return max(ms)
+            res.append((max(ms), "word", None))          # "נייר טואלט 32ג": the product is counted in rolls
     m = COUNT_RE.search(t)
     if m and 1 < int(m.group(1)) <= 500:
-        return int(m.group(1))
+        res.append((int(m.group(1)), "word", each))
     m = PAIR_RE.search(t)
     if m:
         a, ua, b, ub = float(m.group(1)), m.group(2), float(m.group(3)), m.group(4)
         small, big = min(a, b), max(a, b)
-        if small == int(small) and 1 < small <= 12 and big >= 50:
-            return int(small)                          # "4*160", "140ג*4", "100*5ג": four cans of 160 g
-        if big == int(big) and 10 <= big <= 100 and (small != int(small) or (small <= 3 and (ua or ub))):
-            return int(big)                            # "25*1.5", "20 * 2 גרם": 25 bags of 1.5 g
-        if not (ua or ub) and small == int(small) and big == int(big) and small <= 10 and big <= 50:
-            return int(small * big)                    # "2*10": two rolls of ten bags
+        unit = ua or ub
+        side = lambda v: size_word(v, unit)
+        if small != int(small) and big == int(big) and 2 <= big <= 100:
+            res.append((int(big), "pair", side(small)))          # "25*1.5": 25 bags of 1.5 g
+        elif unit in ("ליטר", "ליט", "ל") and (b if ub else a) == int(b if ub else a) and 1 < (a if ub else b) == int(a if ub else b) <= 48:
+            res.append((int(a if ub else b), "pair", side(b if ub else a)))   # "6*2 ל", "4*1ל": six bottles of 2 litres
+        elif small == int(small) and big == int(big) and 1 < small <= 12 and (big >= 50 or (unit and big > 30)):
+            res.append((int(small), "pair", side(big)))          # "4*160", "80*3 גרם", "140ג*4": cans of 160 g
+        elif big == int(big) and 10 <= big <= 100 and small <= 3 and unit:
+            res.append((int(big), "pair", side(small)))          # "20 * 2 גרם": 20 bags of 2 g
+        elif not unit and small == int(small) and big == int(big) and small <= 10 and big <= 50:
+            res.append((int(small * big), "word" if "אשפ" in t else "pair", None))   # "2*10": two rolls of ten bags
     if "אשפ" in t:                                     # trash bags: a bare number that is not a size
-        for m in re.finditer(r"(?<![\d.*/xX×])(\d{2,3})(?![\d.*/xX×])(?!\s*(?:ליטר|ל(?![א-ת])|ס\"מ|מיקרון))", t):
+        for m in re.finditer(r"(?<![\d.*/\\xX×])(\d{2,3})(?![\d.*/\\xX×])(?!\s*(?:ליטר|ל(?![א-ת])|ס\"מ|מיקרון))", t):
             if 10 <= int(m.group(1)) <= 200:
-                return int(m.group(1))
+                res.append((int(m.group(1)), "word", None))      # "שקיות אשפה ... 50": the product is counted in bags
+                break
     if (re.search(r"(?<![א-ת])(?:תה|חליט\w*|חל\.|ח\.)(?![א-ת])|קמומיל", t) and "תפזורת" not in t
             and not weight_given and not WEIGHT_RE.search(t)):
         m = re.search(r"(?<![\d.])(\d{2,3})(?![\d.])", t)     # "לימונית+לואיזה20": 20 bags
         if m and 10 <= int(m.group(1)) <= 100:
-            return int(m.group(1))
+            res.append((int(m.group(1)), "tea", None))            # checked against the weight: 1 to 2.5 g a bag
     if "ביצ" in t:
         for x in re.findall(r"(?<![\d.])(\d{1,2})(?![\d.])", t):
             if int(x) in EGG_SIZES:
-                return int(x)
+                res.append((int(x), "word", None))
+                break
     for word, n in COUNT_WORDS:
         if re.search(word, t):
-            return n
-    return None
+            res.append((n, "word", each))
+            break
+    for x in dict.fromkeys(re.findall(r"(?<![\d.*/\\])(\d{1,3})(?![\d.*/\\%])(?!\s*(?:ק\"ג|קג|ג|מ\"ל|מל|ל(?![א-ת])|ליט|מ(?![א-ת])|מטר|ס\"מ|סמ))", t)):
+        if 1 < int(x) <= 500:
+            res.append((int(x), "bare", None))              # used only when the file counts the same number of units
+    return res
+
+
+def count_in_text(t, weight_given=False):
+    """the first reading of items in a pack in one name, before any check against the file; None when not stated."""
+    r = [x for x in count_reads(t, weight_given) if x[1] != "bare"]
+    return r[0][0] if r else None
+
+
+def count_fits(r, n, how, each):
+    """Rule 27: a count read from a name is used only when it agrees with the file's quantity and pack size,
+    or when a word for items states it and the file does not show it to be a carton or a weight."""
+    q, basis = size_in_basis(r)
+    pkg = num(r.get("units_in_package")) or 0
+    if not q:
+        return how == "word"
+    close = lambda a, b: abs(a - b) <= 0.05 * b
+    if basis == "unit":
+        return close(q, n) or how == "word"
+    if basis not in ("kg", "l"):
+        return how == "word"
+    if how == "tea":
+        return basis != "kg" or 0.0009 <= q / n <= 0.0026
+    if how != "word" and abs((num(r.get("quantity")) or 0) - n) < 1e-9 and n >= 10:
+        return False                                   # "כמון 50" of 50 g: the number is the weight
+    if each:                                           # grams and millilitres are compared alike (yogurt in ml or g)
+        sizes = (each[0],) if each[1] else (each[0], each[0] / 1000)   # a bare number: grams or kilos
+        if any(close(n * x, q) for x in sizes):
+            return True                                # "8*150" of 1.2 kg
+        if any(close(x, q) for x in sizes):            # the file's quantity is one item
+            return how == "word" and not (pkg > 1 and abs(pkg - n) < 0.5)   # "24 יח'" in a carton of 24: one bottle
+        return False
+    return how == "word"
 
 
 def count_of(r):
-    """items in a pack from the name or description; else from the same barcode's name in another store
-    (never for the stores' own short codes); None when no name states it."""
+    """items in a pack from the name or description, checked against the file (count_fits); else from the same
+    barcode's rows in other stores that have the same size (never for the stores' own short codes); None: count unknown."""
     texts = (r.get("name"), r.get("description"))
     wg = any(t and WEIGHT_RE.search(t) for t in texts)
     for t in texts:
-        n = count_in_text(t, wg)
-        if n:
-            return n
+        for n, how, each in count_reads(t, wg):
+            if count_fits(r, n, how, each):
+                return n
     k = shared_key(r.get("barcode") or "")
     if k and not r["barcode"].lstrip("0").startswith("72900000000"):
-        found = Counter(n for o in _SHARED.get(k, []) if o["store"] != r.get("store")
-                        for t in (o["name"], o["description"])
-                        for n in [count_in_text(t, any(x and WEIGHT_RE.search(x) for x in (o["name"], o["description"])))] if n)
+        mine = size_in_basis(r)
+        found = Counter()
+        for o in _SHARED.get(k, []):
+            if o["store"] == r.get("store"):
+                continue
+            theirs = size_in_basis(o)
+            alike = lambda a, b: a == b or {a, b} <= {"kg", "l"}
+            if mine[0] and theirs[0] and alike(mine[1], theirs[1]) and abs(theirs[0] - mine[0]) > 0.02 * mine[0]:
+                continue                               # another size under the same barcode: its count says nothing here
+            n = count_of(dict(o, barcode=""))
+            if n:
+                found[n] += 1
         if found:
             return found.most_common(1)[0][0]
     return None
@@ -1439,12 +1525,100 @@ def deal_active(d):
 TEXT_PLUS = re.compile(r"(?<![\d.*])(\d+)\s*\+\s*(\d+)(?![\d.*])")
 TEXT_SECOND = re.compile(r"השני(?:יה|ה)?\s*ב[-\s]*(\d+(?:\.\d+)?)\s*%")
 PER_MEANINGS = ("N for total price", "price for min qty (RL)", "unit price", "percent off")
+# what a deal's text states: "3 ב 20", "250ב22" (grams), "2 יח' ב-28", "ב2- ב 55" (kilos), "ב- 89.90", "4.90", "25%"
+TEXT_NFOR = (re.compile(r"(?<![\d.*/])(\d+(?:\.\d+)?)\.?\s*(יח\"?|יחי\"?|ק\"ג|קג|ג(?![א-ת])|(?!ב)[א-ת\"]{2,8})?\s*ב\s*-?\s*(\d+(?:\.\d+)?)(?![\d%]|\.\d)"),
+             re.compile(r"(?<![א-ת])ב\s*-?\s*(\d+)\s*-?\s*()ב\s*-?\s*(\d+(?:\.\d+)?)(?![\d%]|\.\d)"))
+TEXT_PRICE = (re.compile(r"(?<![א-ת\d])ב\s*[-.]?\s*(\d+(?:\.\d+)?)(?![\d%]|\.\d|\s*-?\s*ב(?![א-ת]))"),
+              re.compile(r"(?<![\d.*/])(\d+\.\d\d)(?![\d%*]|\s*(?:ליטר|ל(?![א-ת])|ק\"ג|קג|גרם|גר|ג(?![א-ת])|מ\"ל|מל))"),
+              re.compile(r"^\s*(\d+(?:\.\d+)?)(?=\s)"))
+TEXT_PCT = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+DEPOSIT_MAX = 0.30 * 24          # a bottle deposit (פקדון) of 0.30 each, up to 24 bottles, may be left out of the text
+
+
+def text_reading(text):
+    """the quantities and prices a deal's text states: ([(n, unit word, price)], [price], [percent])."""
+    t = html.unescape(text or "").translate(QUOTES).replace('ש"ח', " ").replace("₪", " ")
+    t = re.sub(r"(?<![א-ת])שח(?![א-ת])", " ", t)
+    nfor = [(float(m.group(1)), m.group(2) or "", float(m.group(3))) for rx in TEXT_NFOR for m in rx.finditer(t)]
+    nfor = [x for x in nfor if x[0] > 0]
+    prices = [float(m.group(1)) for rx in TEXT_PRICE for m in rx.finditer(t)]
+    return nfor, prices, [float(x) for x in TEXT_PCT.findall(t)]
+
+
+def text_check(text, mean, M, P, R, per_kg=None, shelf=None):
+    """Does the deal's text agree with its reward fields? None: it agrees, or states no quantity or price.
+    A string: how they disagree; the deal is then not computed and is named with its text.
+    per_kg: the deal's price per kilo, for a product sold by weight."""
+    nfor, prices, pcts = text_reading(text)
+    if not (nfor or prices or pcts):
+        return None
+    close = lambda a, b: abs(a - b) <= max(0.011, 0.01 * abs(b))
+    deposit = "פקדון" in (text or "")
+    paid = lambda price, want: close(price, want) or (deposit and 0 < want - price <= DEPOSIT_MAX)
+    if per_kg is not None:                                          # a product sold by weight
+        if mean.startswith("percent off"):
+            if any(close(x, R) for x in pcts):
+                return None
+        else:
+            for n, unit, price in nfor:
+                if unit.startswith("יח"):
+                    continue
+                kg = n / 1000 if unit.startswith("ג") or (not unit and n >= 50) else n
+                if close(price / kg, per_kg):
+                    return None
+            if any(close(x, per_kg) for x in prices):
+                return None
+        units = [f"{n:g} {u}" for n, u, _ in nfor if u.startswith("יח")]
+        if units:
+            return f"the text counts units ({units[0]}) but the product is sold by weight"
+        return f"the text and the fields disagree (fields: {per_kg:.2f} per kg)" if not mean.startswith("percent off") \
+            else f"the text and the fields disagree (fields: {R:g}% off)"
+    if mean.startswith("percent off"):
+        if any(close(x, R) for x in pcts):
+            return None
+        return f"the text and the fields disagree (fields: {R:g}% off)"
+    if mean == "unit price":
+        if any(paid(x, P) for x in prices) or any(paid(price / n, P) or paid(price, P * n) for n, _, price in nfor):
+            return None
+        return f"the text and the fields disagree (fields: {P:.2f} each from {M:g})"
+    if any(close(n, M) and paid(price, P) for n, _, price in nfor) or (M <= 1 and any(paid(x, P) for x in prices)):
+        return None
+    return f"the text and the fields disagree (fields: {M:g} for {P:.2f})"
+
+
+def set_terms(book, sid, did):
+    """A two-group deal (buy A from the first group, get B from the second at R% off) as terms, or a string: why not computed."""
+    d = book.w_.c[sid]["deals"][did]
+    gs = d["groups"]
+    if len(gs) != 2:
+        return f"{len(gs)} groups are not computed"
+    if not gs[0]["items"] or not gs[1]["items"]:
+        return "a group has no products"
+    c, w = gs[0]["items"][0], gs[1]["items"][0]
+    if c["reward_type"] != "0" or any(g["min_spend"] and num(g["min_spend"]) for g in gs):
+        return "the first group is not a plain condition (a minimum spend or a priced condition)"
+    if c["weighted"] == "1" or w["weighted"] == "1":
+        return "quantities in kilos: not computed"
+    A, B, R = num(c["min_qty"]) or 1, num(w["min_qty"]) or 1, num(w["discount_rate"]) or 0
+    if A != int(A) or B != int(B) or not 0 < R <= 100:
+        return "the reward fields are not a whole quantity with a discount rate"
+    m, m2 = TEXT_PLUS.search(d["text"]), TEXT_SECOND.search(d["text"])
+    if m:
+        ok = (int(m.group(1)), int(m.group(2)), 100.0) == (A, B, R)
+    elif m2:
+        ok = (A, B) == (1, 1) and abs(R - float(m2.group(1))) < 0.01
+    else:
+        return "the text states neither A+B nor 'the second at X%'"
+    if not ok:
+        return f"the text and the fields disagree (fields: buy {A:g}, then {B:g} at {R:g}% off)"
+    return dict(kind="set", buy=int(A), get=int(B), rate=R, X=num(w["max_qty"]) or num(c["max_qty"]) or 0,
+                cond={i["barcode"].lstrip("0") for i in gs[0]["items"]}, reward={i["barcode"].lstrip("0") for i in gs[1]["items"]})
 
 
 def deal_plan(book, sid, r, did):
     """How a usable deal prices this product. None: not a usable deal (a store note, club or coupon, filed elsewhere).
-    A dict: kind 'per' (one group: meaning, M, X, P, R, weighted) or kind 'set' (buy A, get B at R% off, X).
-    A string: why it is not computed; the agent reads the deal."""
+    A dict: kind 'per' (one group: meaning, M, X, P, R, weighted; per = price per kilo for a product sold by weight)
+    or kind 'set' (buy A, get B at R% off, X). A string: why it is not computed; the agent reads the deal."""
     if book.kind(sid, did)["kind"] != "usable":
         return None
     d = book.w_.c[sid]["deals"][did]
@@ -1464,41 +1638,36 @@ def deal_plan(book, sid, r, did):
         M, X = num(i["min_qty"]) or 1, num(i["max_qty"]) or 0
         if rm.get(i["reward_type"], "").startswith("A+B gift"):
             m = TEXT_PLUS.search(text)
-            if m and int(m.group(1)) + int(m.group(2)) == M and i["weighted"] != "1":
+            if m and int(m.group(1)) + int(m.group(2)) == M and i["weighted"] != "1" and not r.get("sold_by_weight"):
                 return dict(kind="set", buy=int(m.group(1)), get=int(m.group(2)), rate=100.0, X=X)
             return f"reward type {i['reward_type']}: the text does not state A+B with A+B = the minimum {M:g}"
         mean = reward_short(rm.get(i["reward_type"], "unknown"), i["reward_type"])
         if not mean.startswith(PER_MEANINGS):
             return f"reward type {i['reward_type']} ({mean}) is not computed"
-        return dict(kind="per", mean=mean, M=M, X=X, P=num(i["discounted_price"]) or 0, R=num(i["discount_rate"]) or 0,
-                    weighted=i["weighted"] == "1")
-    if len(rows) != 2:
-        return f"{len(rows)} groups are not computed"
+        P, R = num(i["discounted_price"]) or 0, num(i["discount_rate"]) or 0
+        per = None
+        if r.get("sold_by_weight"):          # the deal's own price per kilo; "250 g for 22" is 88 a kilo, never 22
+            if mean.startswith("percent off"):
+                per = (r["shelf_price"] or 0) * (1 - R / 100)
+            elif mean == "unit price":
+                per = P
+            else:
+                per = num(i.get("discounted_unit_price")) or (P / M if M else 0)
+        why = text_check(text, mean, M, P, R, per)
+        if why:
+            return why
+        return dict(kind="per", mean=mean, M=M, X=X, P=P, R=R, weighted=i["weighted"] == "1", per=per)
+    terms = set_terms(book, sid, did)
+    if isinstance(terms, str):
+        return terms
     if not rows[0] or not rows[1]:
         return "this product is in one group only: the deal needs other products"
-    c, w = rows[0][0], rows[1][0]
-    if c["reward_type"] != "0" or any(g["min_spend"] and num(g["min_spend"]) for g in d["groups"]):
-        return "the first group is not a plain condition (a minimum spend or a priced condition)"
-    if c["weighted"] == "1" or w["weighted"] == "1":
-        return "quantities in kilos: not computed"
-    A, B, R = num(c["min_qty"]) or 1, num(w["min_qty"]) or 1, num(w["discount_rate"]) or 0
-    if A != int(A) or B != int(B) or not 0 < R <= 100:
-        return "the reward fields are not a whole quantity with a discount rate"
-    m, m2 = TEXT_PLUS.search(text), TEXT_SECOND.search(text)
-    if m:
-        ok = (int(m.group(1)), int(m.group(2)), 100.0) == (A, B, R)
-    elif m2:
-        ok = (A, B) == (1, 1) and abs(R - float(m2.group(1))) < 0.01
-    else:
-        return "the text states neither A+B nor 'the second at X%'"
-    if not ok:
-        return f"the text and the fields disagree (fields: buy {A:g}, then {B:g} at {R:g}% off)"
-    return dict(kind="set", buy=int(A), get=int(B), rate=R, X=num(w["max_qty"]) or num(c["max_qty"]) or 0)
+    return terms
 
 
 def weight_deals(book, sid, r, kg, skipped):
     """per-kilo deals on a by-weight product, counted only when the amount reaches their minimum (rule 19).
-    Deals not computed go into skipped {deal id: reason}."""
+    Above the deal's maximum the rest is at the shelf price. Deals not computed go into skipped {deal id: reason}."""
     res = []
     shelf = r["shelf_price"]
     for did in book.w_.deals_for(sid, r["barcode"]):
@@ -1508,23 +1677,22 @@ def weight_deals(book, sid, r, kg, skipped):
         if isinstance(t, str) or t["kind"] != "per":
             skipped[did] = t if isinstance(t, str) else "buy-some-get-some on a product sold by weight: not computed"
             continue
-        mean, M, P, R = t["mean"], t["M"], t["P"], t["R"]
+        M, X, per = t["M"], t["X"], t["per"]
         if kg + 1e-9 < M:
             skipped[did] = f"needs at least {M:g} kg"
             continue
-        if mean in ("N for total price", "price for min qty (RL)") and P > 0:
-            per = P / M if M > 1 else P
-        elif mean == "unit price" and P > 0:
-            per = P
-        elif mean.startswith("percent off") and R > 0:
-            per = shelf * (1 - R / 100)
-        else:
+        if not per or per <= 0:
             skipped[did] = "no price or rate in the deal row"
             continue
-        if per < shelf:
-            res.append((round(per * kg, 2), f"{kg:g} kg × {per:.2f} (deal, min {M:g} kg)", book.name(sid, did)))
-        else:
+        if per >= shelf:
             skipped[did] = f"deal price {per:.2f} per kg is not below the shelf price {shelf:.2f}"
+            continue
+        if X and kg > X + 1e-9:
+            res.append((round(per * X + shelf * (kg - X), 2),
+                        f"{X:g} kg × {per:.2f} (deal, min {M:g} kg, max {X:g} kg) + {kg - X:g} kg × {shelf:.2f}", book.name(sid, did)))
+        else:
+            res.append((round(per * kg, 2), f"{kg:g} kg × {per:.2f} (deal, min {M:g} kg" + (f", max {X:g} kg" if X else "") + ")",
+                        book.name(sid, did)))
     return res
 
 
@@ -1571,6 +1739,35 @@ def deal_sets(book, sid, r, skipped):
     return res
 
 
+def cross_sets(book, sid, pool, skipped):
+    """A two-group deal whose condition product and reward product are different products of the line: one set is
+    A of the condition product at the shelf price and B of the reward product at R% off. Adds the sets to pool
+    (rows as in mix_pool), the cheapest condition product per reward product."""
+    base = {o[3]: o for o in pool if o[7] is None}
+    seen = set()
+    for code, o in list(base.items()):
+        for did in book.w_.deals_for(sid, o[6]["barcode"]):
+            if did in seen or book.kind(sid, did)["kind"] != "usable" or not deal_active(book.w_.c[sid]["deals"][did]):
+                continue
+            seen.add(did)
+            t = set_terms(book, sid, did)
+            if isinstance(t, str):
+                continue
+            A, B, R = t["buy"], t["get"], t["rate"]
+            C = [x for c, x in base.items() if c.lstrip("0") in t["cond"]]
+            for y in [x for c, x in base.items() if c.lstrip("0") in t["reward"]]:
+                xs = [x for x in C if x[3] != y[3]]
+                if not xs:
+                    continue
+                x = min(xs, key=lambda x: x[1] / x[0])
+                ref = book.name(sid, did)
+                lab = f"({A}+{B}" + ("" if R == 100 else f" at {R:g}% off") + f": {A} × {x[3]} + {B} × {y[3]}) [{ref}]"
+                lim = int(t["X"] // (A + B)) if t["X"] else None
+                pool.append((A * x[0] + B * y[0], round(A * x[1] + B * y[1] * (1 - R / 100), 2), lab, f"{x[3]}+{y[3]}",
+                             f"{x[4]} + {y[4]}", lim, x[6], did))
+                skipped.pop(did, None)
+
+
 def mix_pool(pool):
     """A deal's maximum quantity is for the whole deal, not for each product. In a mix of products, a limited deal
     keeps the sets of one product only (the cheapest per step), so the mix never uses more than the deal allows.
@@ -1615,6 +1812,11 @@ def cheapest_mix(opts, T):
 def parse_amount(spec, lst, doc):
     uw = doc.get("unit_weights_g", {}).get(lst)
     if not spec:
+        dflt = doc["lists"].get(lst, {}).get("default_amount")
+        if dflt:                             # SKILL.md's default for a product sold by weight, kept in products.json
+            a = parse_amount(dflt, lst, doc)
+            a["text"] += " (no amount given: the list's default_amount)"
+            return a
         return dict(kind="kg", value=1.0, text="1 kg (no amount given)") if uw else dict(kind="pack", value=1, text="1 pack (no amount given)")
     s = spec.strip().lower()
     m = re.match(r"^(\d+(?:\.\d+)?)\s*(kg|g|l|ml)$", s)
@@ -1634,6 +1836,69 @@ def parse_amount(spec, lst, doc):
     if s == "large":
         return dict(kind="large", value=None, text="large pack")
     die(f"amount {spec!r}: use N (a count), Nkg, Ng, Nl, Nml, Nu (items such as bags or rolls) or large", 2)
+
+
+def side_cost(r, amount, T, med):
+    """what a product shown beside the ways would cost for the line's amount; None when its size or count is unknown."""
+    p = r["shelf_price"]
+    if r["sold_by_weight"]:
+        return round(p * amount["value"], 2) if amount["kind"] == "kg" else None
+    if amount["kind"] == "pack":
+        return round(p * T, 2)
+    if amount["kind"] == "units":
+        n = count_of(r)
+        return round(-(-T // n) * p, 2) if n else None
+    if amount["kind"] in ("kg", "l"):
+        sb, basis = size_in_basis(r)
+        if sb and basis == amount["kind"] and plausible(r, med):
+            return round(-(-round(T / 100 / sb, 6) // 1) * p, 2)
+    return None
+
+
+def common_base(common):
+    """a list's common size as (value, basis) in kilos or litres; None for counts, units and 'by weight'."""
+    m = re.match(r"^(\d+(?:\.\d+)?)\s*(g|kg|ml|l)$", (common or "").strip())
+    if not m:
+        return None
+    v, u = float(m.group(1)), m.group(2)
+    return (v / 1000 if u in ("g", "ml") else v), ("l" if u in ("ml", "l") else "kg")
+
+
+def large_by(L):
+    """how the amount 'large' is measured for a list: its 'large' field, else from its common size (items, kg or l)."""
+    if L.get("large") in ("items", "kg", "l"):
+        return L["large"]
+    cs = L.get("common_size") or ""
+    if cs == "by weight" or re.search(r"\d\s*(g|kg)$", cs):
+        return "kg"
+    if re.search(r"\d\s*(ml|l)$", cs):
+        return "l"
+    return "items"
+
+
+PIECE_RE = re.compile(r'(?<![\d.])(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)(?![\d.])\s*(ק"ג|קג|קילו)?')
+
+
+def piece_kg(r):
+    """a whole piece sold by weight whose name gives its weight range in kilos ("פילה 1.4-1.8", "0.9-1.4 קג"): (low, high).
+    Whole-number ranges without kilos ("אמנון 5-7") are fillet sizes, not weights."""
+    for t in (r.get("name"), r.get("description")):
+        for m in PIECE_RE.finditer(html.unescape(t or "").translate(QUOTES)):
+            lo, hi = float(m.group(1)), float(m.group(2))
+            if ("." in m.group(1) + m.group(2) or m.group(3)) and 0.2 <= lo < hi <= 10:
+                return lo, hi
+    return None
+
+
+STATE_TAGS = (("frozen", re.compile(r"קפוא|מוקפא|(?<![א-ת])מוקפ(?![א-ת])|(?<![א-ת])קפ[\"'.](?=\s|$)")),
+              ("thawed", re.compile(r"מופשר|(?<![א-ת])מופש?(?![א-ת.\"'])|(?<![א-ת])מופ[\"'.](?![א-ת])|הופשר")))
+
+
+def names_of(r):
+    """this row's name and description, and the names of the same barcode in every store (rule 15)."""
+    k = shared_key(r.get("barcode") or "")
+    rows = _SHARED.get(k, []) if k else []
+    return [x for o in [r] + rows for x in (o.get("name"), o.get("description")) if x]
 
 
 def plausible(r, med):
@@ -1726,6 +1991,9 @@ def cmd_basket(args, paths):
 
         def tags_of(it, r):
             tg = list(it.get("tags", []))
+            for t, rx in STATE_TAGS:              # frozen or thawed in this store's name or another store's, short forms too
+                if t in utags and t not in tg and rx.search(" ".join(names_of(r))):
+                    tg.append(t)
             if med_item and "check_size" not in tg and count_of(r) and r["shelf_price"] and not r["sold_by_weight"]:
                 x = r["shelf_price"] / count_of(r)
                 if x < med_item / CHECK_SIZE_FACTOR or x > med_item * CHECK_SIZE_FACTOR:
@@ -1738,7 +2006,8 @@ def cmd_basket(args, paths):
 
         if amount["kind"] == "large":
             fit = [r for it, c in rows for sid, r in c.items() if not unsure_of(it, sid, r) and "check_size" not in tags_of(it, r)]
-            counts = [count_of(r) for r in fit if not r["sold_by_weight"]]
+            by = large_by(L)
+            counts = [count_of(r) for r in fit if not r["sold_by_weight"]] if by == "items" else []
             if any(counts):
                 big = max(c for c in counts if c)
                 amount = dict(kind="units", value=float(big), text=f"large pack = {big} items, the largest pack any store sells "
@@ -1748,7 +2017,8 @@ def cmd_basket(args, paths):
                 sz = [x for x in sz if x[0] and x[1] in ("kg", "l")]
                 if sz:
                     big = max(sz)
-                    amount = dict(kind=big[1], value=round(big[0], 4), text=f"large pack = {big[0]:g} {big[1]}, the largest pack any store sells")
+                    amount = dict(kind=big[1], value=round(big[0], 4), text=f"large pack = {big[0]:g} {big[1]}, the largest pack any store sells"
+                                  + (" (this list's large is in items, and no pack's count is known)" if by == "items" else ""))
                 else:
                     amount = dict(kind="pack", value=1, text="large pack: no size or count known, 1 pack")
         WL["amount"] = amount["text"]
@@ -1758,6 +2028,8 @@ def cmd_basket(args, paths):
         multi = bool(cs_m and int(cs_m.group(1)) > 1)       # a product normally sold in multiples: never assume one item
         table, opts, others, wts = [], defaultdict(list), defaultdict(list), defaultdict(list)
         unknown_count = defaultdict(list)
+        pieces = defaultdict(list)           # store -> whole pieces whose smallest weight is above the amount
+        side = defaultdict(list)             # store -> unsure, new and count-unknown products: (kind, row, refs, marks)
         skipped = defaultdict(dict)          # store -> deal id -> why the ways do not compute it
         for it, cells in rows:
             u = it.get("unsure")
@@ -1788,6 +2060,8 @@ def cmd_basket(args, paths):
                 p["outcome"] = "unsure" if uns else "accept"
                 p["show"] = p["by_rule"] = by_rule    # unsure by the list's tags: shown, never counted
                 p["reason"] = "; ".join(filter(None, [it.get("doubt", "")] + [tagdef.get(t, {}).get("text", t) for t in tg]))
+                if uns and r["shelf_price"] is not None:
+                    side[sid].append(("unsure", r, ",".join(refs), " ".join(tagdef.get(t, {}).get("mark", t) for t in tg)))
                 if uns or r["shelf_price"] is None:
                     continue
                 marks = [tagdef.get(t, {}).get("mark", t) for t in tg] + ([dtag] if dtag else [])
@@ -1795,6 +2069,14 @@ def cmd_basket(args, paths):
                 if r["sold_by_weight"]:
                     if amount["kind"] == "kg":
                         a = amount["value"]
+                        pc = piece_kg(r)
+                        if pc and pc[0] > a + 1e-9:   # a whole piece of at least pc[0] kg: the amount cannot be bought
+                            lo, hi = pc
+                            best_ = min([(round(r["shelf_price"] * lo, 2), f"{lo:g} kg × {r['shelf_price']:.2f}")]
+                                        + [(c, f"{t} [{ref}]") for c, t, ref in weight_deals(book, sid, r, lo, skipped[sid])])
+                            pieces[sid].append((best_[0], f"1 whole piece of {lo:g}-{hi:g} kg, priced at the smallest: {best_[1]} "
+                                                          f"({lo - a:+g} kg over {a:g} kg) | {r['barcode']} {nm}"))
+                            continue
                         wts[sid].append((round(r["shelf_price"] * a, 2), f"{a:g} kg × {r['shelf_price']:.2f} {r['barcode']} {nm}"))
                         for cost, calc, ref in weight_deals(book, sid, r, a, skipped[sid]):
                             wts[sid].append((cost, f"{calc} [{ref}] {r['barcode']} {nm}"))
@@ -1808,6 +2090,7 @@ def cmd_basket(args, paths):
                 elif amount["kind"] == "units":
                     if not cnt and multi:
                         unknown_count[sid].append(f"{r['shelf_price']:.2f} {r['barcode']} {nm}")
+                        side[sid].append(("count unknown", r, "", ""))
                         continue
                     q = cnt or 1                      # rule 27
                 if not q:
@@ -1825,6 +2108,9 @@ def cmd_basket(args, paths):
                 size_txt = f"unknown (file: {size_txt})"
             all_tags = list(it.get("tags", [])) + sorted(t for t in row_tags if t not in it.get("tags", []))
             table.append((it, size_txt, row_cells, [tagdef.get(t, {}).get("mark", t) for t in all_tags], dtag, row_info))
+        for sid in served:                   # a condition-and-reward deal across two of the line's products (buy A, get B)
+            for target in (opts, others):
+                cross_sets(book, sid, target[sid], skipped[sid])
         # upkeep: new and gone
         m = list_matcher(L)
         known = {it["code"] for it in L["items"]} | set(L.get("other_matches", []))
@@ -1844,8 +2130,10 @@ def cmd_basket(args, paths):
                     p = add_product(WL, w_.with_same(r, deals=False), "upkeep", dids)
                     if likely_new(r, L, m["words"], known_tokens):
                         new.append(row)
+                        side[sid].append(("new", r, ",".join(refs), ""))
                     else:
                         unlikely.append(row)
+                        side[sid].append(("unlikely new", r, ",".join(refs), ""))
                         if not p["outcome"]:
                             p["outcome"] = "unlikely"
                             p["reason"] = "new in the files; shares no word with the list's products"
@@ -1879,7 +2167,7 @@ def cmd_basket(args, paths):
                 found.append((mix[0], "MIX " + fmt(mix)[1]))
             return found + fs
 
-        ways, other_ways, cheaper_other = {}, {}, {}
+        ways, other_ways, cheaper_other, same_amount = {}, {}, {}, {}
         for sid in served:
             found = list(wts[sid])
             if T:
@@ -1913,6 +2201,41 @@ def cmd_basket(args, paths):
                         unit = {"kg": "KG", "l": "LITRE"}.get(best_pu[1], best_pu[1].upper()) if pu is not None else ""
                         cheaper_other[sid] = (cost, o[-1][1], f"CHEAPER PER {unit} IN ANOTHER SIZE" if unit else "CHEAPER IN ANOTHER SIZE")
                 other_ways[sid] = o
+            cs = common_base(common)
+            if T and amount["kind"] == "pack" and cs and others[sid]:
+                # rule 28: the same total amount in fewer, bigger packs, when it costs less than the first way
+                best = ways[sid][0][0] if ways[sid] else None
+                total = T * cs[0]
+                by_code = defaultdict(list)
+                for o in others[sid]:
+                    by_code[o[3]].append(o)
+                for code, oo in by_code.items():
+                    s2, b2 = size_in_basis(oo[0][6])
+                    if not s2 or b2 != cs[1]:
+                        continue
+                    k = total / s2
+                    if abs(k - round(k)) > 0.01 or not 1 <= round(k) < T:
+                        continue
+                    k = int(round(k))
+                    mx = cheapest_mix([o[:6] for o in oo], k)
+                    if not mx or mx[1] != k or (best is not None and mx[0] >= best - 0.005):
+                        continue
+                    if sid not in same_amount or mx[0] < same_amount[sid][0]:
+                        tot = f"{total * 1000:g} {'g' if cs[1] == 'kg' else 'ml'}" if total < 1 else f"{total:g} {cs[1]}"
+                        same_amount[sid] = (mx[0], f"{fmt(mx)[1]} ({k} × {size_of(oo[0][6])} = {tot}; the first way: {T} × {common} = {tot}"
+                                                   + (f" for {best:.2f})" if best is not None else ")"))
+        could = {}
+        for sid in served:                   # which unsure, new and count-unknown products could cost less than the first way
+            best = ways[sid][0][0] if ways[sid] else None
+            rows_ = []
+            for kind, r, refs, marks in side[sid]:
+                e = side_cost(r, amount, T, med)
+                cheaper = best is None or (e < best - 0.005 if e is not None else r["shelf_price"] < best - 0.005)
+                rows_.append((cheaper, f"{kind} {r['shelf_price']:.2f}{'/kg' if r['sold_by_weight'] else ''}"
+                                       + (f" ({e:.2f} for the amount)" if e is not None else " (cost for the amount unknown)")
+                                       + f" {r['barcode']} {(r['name'] or r['description'])[:28]}"
+                                       + (f" [{marks}]" if marks else "") + (f" {refs}" if refs else "")))
+            could[sid] = rows_
         for sid in served:                   # a deal computed for one product of the line is not listed as skipped
             for o in opts[sid] + others[sid]:
                 skipped[sid].pop(o[7], None)
@@ -1920,7 +2243,7 @@ def cmd_basket(args, paths):
                         for sid in served if skipped[sid]}
         res.append(dict(line=lid, list=lst, L=L, amount=amount, table=table, ways=ways, other_ways=other_ways, new=new, gone=gone,
                         unlikely=unlikely,
-                        cheaper_other=cheaper_other,
+                        cheaper_other=cheaper_other, same_amount=same_amount, pieces=pieces, could=could,
                         unknown_count=unknown_count, not_computed=not_computed))
     save_work(paths, work)
 
@@ -1939,47 +2262,90 @@ def cmd_basket(args, paths):
                 "(N items) for a multipack, deal refs; U = unsure: shown, never counted. TAGS: "
                 + "; ".join(f"{d['mark']} {d['text']}" for t, d in tagdef.items()))
     body, n_rows, n_new, n_gone, n_unlikely = [], 0, 0, 0, 0
+    full = args.full
+    bn = args.name
     for x in res:
         L = x["L"]
+        lid = x["line"]
         body.append("")
-        body.append(f"== {x['line']} = {x['list']} | {L['name']} | fits: {L['fits']} | {L['checked']} {L['made']}"
+        body.append(f"== {lid} = {x['list']} | {L['name']} | fits: {L['fits']} | {L['checked']} {L['made']}"
                     + (f" | unsure tags: {', '.join(L['unsure_tags'])}" if L.get("unsure_tags") else "")
                     + (f" | common size: {L['common_size']}" if L.get("common_size") else "") + f" | amount: {x['amount']['text']}")
-        body.append("code | name | size | " + " | ".join(stores_) + " | tags")
-        for it, size_txt, cells, ct, dt, _ in x["table"]:
-            body.append(" | ".join([it["code"], it["name"], size_txt] + [cells.get(s, "-") for s in served] + [" ".join(ct + ([dt] if dt else []))]))
+        if full:
+            body.append("code | name | size | " + " | ".join(stores_) + " | tags")
+            for it, size_txt, cells, ct, dt, _ in x["table"]:
+                body.append(" | ".join([it["code"], it["name"], size_txt] + [cells.get(s, "-") for s in served] + [" ".join(ct + ([dt] if dt else []))]))
+            body.append(f"count: {len(x['table'])} products")
+        else:
+            body.append(f"table: {len(x['table'])} products, not printed: `list show {lid} --basket {bn}` lists them with prices, "
+                        "or run basket with --full")
         n_rows += len(x["table"])
-        body.append(f"count: {len(x['table'])} products")
         for sid in served:
+            S = SHORT[sid]
             top = [f"{cost:.2f} = {calc}" for cost, calc in x["ways"].get(sid, [])]
             by_size = x["amount"]["kind"] == "pack" and L.get("common_size") not in (None, "by weight")
             label = f"ways (common size {L['common_size']})" if by_size else "ways"
+            if x["same_amount"].get(sid):                # the same total amount in fewer, bigger packs, for less
+                c, t = x["same_amount"][sid]
+                top.insert(1 if top else 0, f"SAME AMOUNT IN BIGGER PACKS {c:.2f} = {t}")
             if x["cheaper_other"].get(sid):               # rule 28: a cheaper pack of another size sits beside the first way
                 c, t, lab = x["cheaper_other"][sid]
                 top.insert(1 if top else 0, f"{lab} {c:.2f} = {t}")
-            body.append(f"{label} {SHORT[sid]}: " + (" || ".join(top) if top else "none from counted products (all unsure, missing, or size unknown)"))
+            if top:
+                body.append(f"{label} {S}: " + " || ".join(top))
+            elif x["other_ways"].get(sid):
+                body.append(f"{label} {S}: none in the common size {L.get('common_size')}; the store sells other sizes (next line)")
+            elif x["pieces"].get(sid):
+                body.append(f"{label} {S}: none for this amount; whole pieces only (next lines)")
+            else:
+                body.append(f"{label} {S}: none from counted products (all unsure, missing, or size or count unknown)")
             if x["other_ways"].get(sid):
-                body.append(f"other sizes {SHORT[sid]}: " + " || ".join(f"{c:.2f} = {t}" for c, t in x["other_ways"][sid]))
+                body.append(f"other sizes {S}: " + " || ".join(f"{c:.2f} = {t}" for c, t in x["other_ways"][sid]))
+            if x["pieces"].get(sid):
+                pc = sorted(x["pieces"][sid])
+                body.append(f"whole pieces {S}: {len(pc)}, not in the ways (the name gives a piece weight above the amount): "
+                            + " || ".join(f"{c:.2f} = {t}" for c, t in pc))
             if x["not_computed"].get(sid):
                 nc = x["not_computed"][sid]
-                body.append(f"deals not in the ways {SHORT[sid]}: {len(nc)}, read them: "
+                body.append(f"deals not in the ways {S}: {len(nc)}, read them: "
                             + " || ".join(f'{ref} "{txt}" ({why})' for ref, txt, why in nc))
-            if x["unknown_count"].get(sid):
-                body.append(f"count unknown {SHORT[sid]}: {len(x['unknown_count'][sid])} products whose names give no count, "
-                            "not in the ways (read the size): " + " || ".join(x["unknown_count"][sid]))
+            if full:
+                if x["unknown_count"].get(sid):
+                    body.append(f"count unknown {S}: {len(x['unknown_count'][sid])} products whose count is unknown, "
+                                "not in the ways (read the size): " + " || ".join(x["unknown_count"][sid]))
+            else:
+                cand = x["could"].get(sid, [])
+                yes = [t for c, t in cand if c]
+                if cand:
+                    body.append(f"could be cheaper {S}: {len(yes)} of {len(cand)} unsure, new or count-unknown products"
+                                + (": " + " || ".join(yes) if yes else "")
+                                + (f" ({len(cand) - len(yes)} not printed, none cheaper than the first way: "
+                                   f"`list show {lid} --store {S} --basket {bn}`)" if len(cand) > len(yes) else ""))
         body.append(f"upkeep: {len(x['new'])} new, {len(x['unlikely'])} unlikely new (marked unlikely, not blocking; "
                     f"list mark accept if one fits), {len(x['gone'])} gone")
-        body += ["NEW " + n for n in x["new"]] + ["UNLIKELY NEW " + n for n in x["unlikely"]] + ["GONE " + g for g in x["gone"]]
+        if full:
+            body += ["NEW " + n for n in x["new"]] + ["UNLIKELY NEW " + n for n in x["unlikely"]]
+        elif x["new"]:
+            body.append(f"NEW rows: {len(x['new'])}, printed above only when they could be cheaper; mark each: "
+                        f"`list show {lid} --open --basket {bn}`")
+        body += ["GONE " + g for g in x["gone"]]
         n_new += len(x["new"])
         n_unlikely += len(x["unlikely"])
         n_gone += len(x["gone"])
     foot = ["", "DOUBTS: " + " | ".join(f"{v} {k}" for k, v in doubts.items())] if doubts else [""]
     foot.append("DEALS (usable; identical deals share a ref; full rows: deals --id ID --store ID):")
     n_deals = 0
+    shown = set(re.findall(r"\b[A-Z]{2}\d+\b", "\n".join(body)))
+    hidden = 0
     for sid in served:
         for ref, e in book.used[sid].items():
-            foot.append(f"{ref} ({'='.join(e['ids'])}): {e['text']}")
+            if full or ref in shown:
+                foot.append(f"{ref} ({'='.join(e['ids'])}): {e['text']}")
+            else:
+                hidden += 1
             n_deals += len(e["ids"])
+    if hidden:
+        foot.append(f"{hidden} more usable deals on rows not printed, not printed: run basket with --full, or `deals --store ID --id ID`")
     for sid in served:
         if book.notes[sid]:
             foot.append(f"STORE NOTE {SHORT[sid]}: " + " | ".join(f"deal {d} \"{e['text']}\" covers {e['items']} products, {len(e['codes'])} of this basket's rows"
@@ -2117,7 +2483,7 @@ def cmd_list(args, paths):
             else:
                 if not args.code or args.qty is None:
                     die("choose needs CODE and --qty N (kilos for a product sold by weight, packs otherwise)", 2)
-                sp.update(code=args.code, qty=args.qty, deal=args.deal, cost=args.cost)
+                sp.update(code=args.code, qty=args.qty, deal=args.deal, cost=args.cost, add=args.add)
             specs.append(sp)
         done = []
         for sp in specs:
@@ -2148,8 +2514,16 @@ def cmd_list(args, paths):
                 cost = round(num(sp["cost"]), 2)
             else:
                 cost = round(p["shelf_price"] * qty, 2)
-            L["choices"][sid] = dict(code=sp["code"], name=p["name"], qty=qty, unit=unit, shelf_price=p["shelf_price"], deal=sp.get("deal"), cost=cost)
-            done.append(f"{sp['line']} {SHORT[sid]} {sp['code']} × {qty:g} {unit} = {cost:.2f}" + (f" (deal {sp['deal']})" if sp.get("deal") else ""))
+            part = dict(code=sp["code"], name=p["name"], qty=qty, unit=unit, shelf_price=p["shelf_price"], deal=sp.get("deal"), cost=cost)
+            old = L["choices"].get(sid)
+            if sp.get("add") and old and not old.get("missing"):     # a mix: several products for one line in one store
+                parts = parts_of(old) + [part]
+                L["choices"][sid] = dict(parts[0], parts=parts, cost=round(sum(x["cost"] for x in parts), 2))
+            else:
+                L["choices"][sid] = part
+            done.append(f"{sp['line']} {SHORT[sid]} {sp['code']} × {qty:g} {unit} = {cost:.2f}" + (f" (deal {sp['deal']})" if sp.get("deal") else "")
+                        + (f"; the line's mix in {SHORT[sid]}: {len(L['choices'][sid]['parts'])} products, {L['choices'][sid]['cost']:.2f}"
+                           if L["choices"][sid].get("parts") else ""))
         save_work(paths, w)
         out(dict(command="list choose", count=len(done), recorded=done), f"count: {len(done)} choices")
     if sub in ("check", "total"):
@@ -2209,7 +2583,7 @@ def common_size_of(items):
     """rule 28: an item count when most names state one, otherwise the commonest size, or 'by weight'."""
     if not items:
         return None
-    counts = [count_of(dict(name=it["name"], description="")) for it in items]
+    counts = [count_in_text(it["name"]) for it in items]
     stated = [c for c in counts if c]
     if len(stated) * 2 > len(items):
         return f"{Counter(stated).most_common(1)[0][0]} items"
@@ -2217,15 +2591,44 @@ def common_size_of(items):
     return sizes.most_common(1)[0][0] if sizes else None
 
 
+FINALS = str.maketrans("ךםןףץ", "כמנפצ")
+
+
+def stem(word):
+    """one form for singular and plural: Hebrew final letters and the endings ים ות ה ת י; English s and es."""
+    w = norm(word).translate(FINALS).strip("\"'.")
+    if re.search(r"[a-z]", w):
+        return re.sub(r"(?<=\w\w\w)(es|s)$", "", w)
+    for suf in ("יות", "ים", "ות", "יה", "ה", "ת", "י"):
+        if w.endswith(suf) and len(w) - len(suf) >= 2:
+            return w[:-len(suf)]
+    return w
+
+
+def lists_for(doc, words):
+    """the saved lists whose id, name, fits or search words share a word's stem (ביצה, ביצים and eggs find eggs_L)."""
+    qs = [stem(x) for x in words if stem(x)]
+    found = []
+    for k, L in doc["lists"].items():
+        toks = re.split(r"[\s_,;()/]+", " ".join([k, L["name"], L["fits"]] + L.get("words", [])))
+        st = {stem(t) for t in toks if t}
+        st = {t for t in st if len(t) >= 2}
+        if any(q == t or (len(q) >= 3 and len(t) >= 3 and (q.startswith(t) or t.startswith(q))) for q in qs for t in st):
+            found.append(k)
+    return found
+
+
 def cmd_products(args, paths):
     doc = load_products()
     if args.pcmd != "save":
+        keep = lists_for(doc, args.find) if args.find else list(doc["lists"])
         idx = [dict(id=k, name=v["name"], fits=v["fits"], checked=v["checked"], codes=len(v["items"]),
-                    common_size=v.get("common_size")) for k, v in doc["lists"].items()]
-        print(json.dumps(dict(command="products", count=len(idx)), ensure_ascii=False))
+                    common_size=v.get("common_size")) for k, v in doc["lists"].items() if k in keep]
+        print(json.dumps(dict(command="products", words=args.find or [], count=len(idx), of=len(doc["lists"])), ensure_ascii=False))
         for x in idx:
             print(f"{x['id']} | {x['name']} | {x['fits']} | {x['checked']}, {x['codes']} codes" + (f", common size {x['common_size']}" if x["common_size"] else ""))
-        print(f"count: {len(idx)} lists", file=sys.stderr)
+        print(f"count: {len(idx)} lists" + (f" of {len(doc['lists'])} fit {' '.join(args.find)} (run `products` for all)" if args.find else ""),
+              file=sys.stderr)
         sys.exit(0)
     lst = args.list
     if not re.match(r"^[\w.-]+$", lst):
@@ -2323,10 +2726,13 @@ def cmd_search(args, paths):
             if r["store"] in wk["stores"]:
                 add_product(L, r, args.by, [d["id"] for d in r["deals"]])
         save_work(paths, wk)
+    fit = lists_for(load_products(), args.words)
     w.done(dict(command="search", words=args.words, all=args.all, not_words=args.not_ or [], count=len(res), count_per_store=dict(per),
-             written_to_line=args.line, **w.meta(), products=res),
+             written_to_line=args.line, saved_lists_that_may_fit=fit, **w.meta(), products=res),
         f"count: {len(res)} products ({', '.join(f'{k} {v}' for k, v in per.items()) or 'none'})"
-        + (f"; written to line {args.line} as {args.by}" if args.line else ""))
+        + (f"; written to line {args.line} as {args.by}" if args.line else "")
+        + (f"; SAVED LISTS THAT MAY FIT: {', '.join(fit)} (read `products {' '.join(args.words)}`; a list that fits needs no search)"
+           if fit else ""))
 
 
 def cmd_barcode(args, paths):
@@ -2442,7 +2848,8 @@ def build_parser():
                                    "one retry), or BLOCKED (this computer's network allowlist refused the host: exit 4, the message names\n"
                                    "the host and every host to allow). Each store line has its reasons, 'as of' time (the newest file\n"
                                    "applied, Israel time), files applied, product count, expected count, deal counts and unknown values.\n"
-                                   "Each file is downloaded once per data folder. Exit 0 only when every store is OK, else 1.")
+                                   "Each file is downloaded once per data folder. Exit 0 when every store has prices (OK, STALE or\n"
+                                   "PARTIAL: read the status), 1 when a store FAILED.")
     s.add_argument("--store", nargs="+", action="extend", metavar="ID", help=stores_help)
     s.add_argument("--out", metavar="DIR", help="write the data folder to DIR (same as --data)")
 
@@ -2452,7 +2859,10 @@ def build_parser():
     s = sub.add_parser("products", parents=[common], formatter_class=R, help="the saved product lists; `products save` saves a line",
                        description="With no argument: one line per saved list in products.json: id | name | what fits | how well\n"
                                    "checked | number of codes | common size.\n"
+                                   "`products WORD ...` only the lists whose id, name, fits or search words share a word, singular or\n"
+                                   "plural, Hebrew or English (ביצה, ביצים and eggs all find eggs_L).\n"
                                    "`products save LIST --line LINE` writes the working list's line into LIST (see products save --help).")
+    s.add_argument("--find", nargs="+", metavar="WORD", help=argparse.SUPPRESS)
     psub = s.add_subparsers(dest="pcmd", metavar="save")
     ps = psub.add_parser("save", parents=[common], formatter_class=R, help="save a line of the working list as a saved list",
                          description="Write the line's outcomes into list LIST of products.json: accepted and unsure products join\n"
@@ -2474,24 +2884,27 @@ basket NAME LINE=LIST:AMOUNT ...   (a bare LIST uses the list id as the line id)
 Returns today's shelf price, price per unit and deals for every saved code of each list in every
 store, the cheapest ways to reach each amount, and upkeep, and starts the working list NAME.
 
-AMOUNT (omitted: 1 kg of loose produce, or one pack):
+AMOUNT (omitted: the list's default_amount for a product sold by weight, 1 kg of loose produce, or one pack):
   N      a count: packs; for loose produce N x the weight estimate in products.json (unit_weights_g)
   Nkg Ng a weight; Nl Nml a volume
-  Nu     items read from the name (bags, rolls, cans: "25 שקיקים", "4*160"); a pack whose name gives
-         no count is one item
+  Nu     items read from the name (bags, rolls, cans: "25 שקיקים", "4*160"), used only when the count agrees
+         with the file's quantity or a word for items states it; otherwise the count is unknown
   large  the largest pack any store sells among the line's fitting products, the same amount in every
-         store, in items when any pack states its count, otherwise in kilos or litres
+         store: in items or in kilos or litres, as the list's "large" field in products.json says
 
-OUTPUT: per line a header with the amount, then one row per code: code | name | size | one cell per
-store | tags. A cell: shelf price in NIS (/kg when sold by weight), price per kg, l, unit or m
-("unknown" when the source size is impossible), "(N items)" for a multipack, deal refs (SH1),
-U when unsure (shown, never counted). Then per store "ways": up to three cheapest ways to reach the
-amount from counted products, with the calculation (shelf packs, single-group deals as sets, a mix of
-products); for a count N, packs of the list's common size, and "other sizes" apart with their
-difference. Then upkeep: NEW (matches the list's words, on no list) and GONE (a listed code missing
-from its store). The footer lists the usable deals by ref, store notes for deals covering more than
-1,500 products, and the club and coupon deals not usable without --clubs / --coupons. The last line
-holds the counts. Deals with a condition group, or whose meaning is unclear, are listed, not computed.""")
+OUTPUT, per line: a header with the amount; then per store "ways": up to three cheapest ways to reach the
+amount from counted products, with the calculation (shelf packs, deals as sets, a mix of products);
+for a count N, packs of the list's common size, with a cheaper size or the same amount in bigger packs
+beside the first way, and "other sizes" apart; whole pieces whose weight is above the amount; the deals
+not computed, with the reason ("the text and the fields disagree": read the deal); and "could be cheaper":
+the unsure, new and count-unknown products that could cost less than the first way, with how many are
+not printed. Then upkeep (new, unlikely new, GONE: a listed code missing from its store). The footer
+lists the deals the printed lines name, store notes for deals covering more than 1,500 products, and the
+club and coupon deals not usable without --clubs / --coupons. The last line holds the counts.
+--full adds the table (one row per code: code | name | size | one cell per store | tags; a cell: shelf
+price, /kg when sold by weight, price per kg, l, unit or m, "(N items)", deal refs, U when unsure) and
+every new, unlikely new and count-unknown row and every deal. Nothing is dropped without a count and a
+command that shows it.""")
     s.add_argument("name", metavar="NAME")
     s.add_argument("lines", nargs="+", metavar="LINE=LIST:AMOUNT")
     s.add_argument("--clubs", nargs="+", action="extend", metavar="CHAIN:ID",
@@ -2500,7 +2913,8 @@ holds the counts. Deals with a condition group, or whose meaning is unclear, are
     s.add_argument("--coupons", action="store_true", help="count coupon deals as usable (only coupons the user confirmed)")
     s.add_argument("--skip", nargs="+", action="extend", metavar="ID", help="leave these stores out of the basket and the working list")
     s.add_argument("--store", nargs="+", action="extend", metavar="ID", help="only these stores (default: every store except Carrefour)")
-    s.add_argument("--json", action="store_true", help="the same content as JSON, with each cell's full deal ids")
+    s.add_argument("--json", action="store_true", help="the full content as JSON, with each cell's full deal ids")
+    s.add_argument("--full", action="store_true", help="print the full table, every upkeep row and every deal")
 
     s = sub.add_parser("search", parents=[common], formatter_class=R, help="every product whose name or description contains a word",
                        description="Every product whose name or description contains ANY of the words, also inside a longer word\n"
@@ -2583,9 +2997,11 @@ holds the counts. Deals with a condition group, or whose meaning is unclear, are
                                      "  --qty N   kilos for a product sold by weight, whole packs otherwise (1.5 packs is refused)\n"
                                      "  no deal   cost = shelf price x quantity\n"
                                      "  --deal ID --cost X   the deal must be attached to that product; X is your counted cost in NIS\n"
+                                     "  --add     add the product to the line's choice in that store: a mix of products (the ways' MIX)\n"
                                      "  --missing [--offer CODE]   the store misses the line; the offer is shown, never counted\n"
                                      "  --file FILE   many choices, one JSON object per line:\n"
                                      '    {"line": "cottage", "store": "SH", "code": "729...", "qty": 2, "deal": "123", "cost": 10}\n'
+                                     '    {"line": "cottage", "store": "SH", "code": "729...", "qty": 1, "add": true}\n'
                                      '    {"line": "salmon", "store": "AM", "missing": true, "offer": "729..."}')
     l5.add_argument("line", nargs="?", metavar="LINE")
     l5.add_argument("store_pos", nargs="?", metavar="STORE")
@@ -2593,6 +3009,7 @@ holds the counts. Deals with a condition group, or whose meaning is unclear, are
     l5.add_argument("--qty", type=float)
     l5.add_argument("--deal")
     l5.add_argument("--cost", type=float)
+    l5.add_argument("--add", action="store_true", help="add this product to the line's choice in the store (a mix) instead of replacing it")
     l5.add_argument("--missing", action="store_true")
     l5.add_argument("--offer", metavar="CODE")
     l5.add_argument("--file", metavar="FILE")
@@ -2620,6 +3037,9 @@ def main(argv=None):
     if not argv:
         p.print_help()
         sys.exit(2)
+    if len(argv) > 1 and argv[0] == "products" and argv[1] != "save" and not argv[1].startswith("-"):
+        words = [x for x in argv[1:] if not x.startswith("-")]
+        argv = ["products"] + [x for x in argv[1:] if x.startswith("-")] + ["--find"] + words
     args = p.parse_args(argv)
     if not args.cmd:
         p.print_help()
