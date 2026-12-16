@@ -85,14 +85,16 @@ def own_size(r):
     """this sweep's own reading of a pack's kilos or litres, apart from collect.py's: the file's size when it is a
     weight or volume, else the name's ("1 ק"ג", "8*150 גרם"); grams and millilitres alike."""
     sb, b = C.size_in_basis(r)
-    if b in ("kg", "l"):
-        return sb
+    named = None
     for t in (r.get("name"), r.get("description")):
         m = NAME_SIZE.search((t or "").replace("'", '"').replace("״", '"'))
         if m:
             v = float(m.group(2)) * (int(m.group(1)) if m.group(1) else 1)
-            return v if m.group(3) in ('ק"ג', "קג", "קילו", "ליטר", "ליט", "ל") else v / 1000
-    return None
+            named = v if m.group(3) in ('ק"ג', "קג", "קילו", "ליטר", "ליט", "ל") else v / 1000
+            break
+    if b in ("kg", "l"):
+        return named if named and named * 100 <= sb else sb     # "200 גרם" filed as 200 kilos: the name; a carton's "12*375" is not the pack
+    return named
 
 
 def main(argv=None):
@@ -214,9 +216,8 @@ def main(argv=None):
                     elif kind in ("kg", "l") and value:
                         sz = own_size(r)
                         c = -(-round(value / sz, 6) // 1) * r["shelf_price"] if sz else None
-                    elif kind == "units" and value:
-                        n = C.count_of(r) or 1
-                        c = -(-value // n) * r["shelf_price"]
+                    elif kind == "units" and value and C.count_of(r):    # an unknown count is listed by basket, not guessed here
+                        c = -(-value // C.count_of(r)) * r["shelf_price"]
                     if c is not None and c < best - 0.01:
                         findings.append(dict(kind="cheaper product", line=lid, store=S, amount=amt,
                                              detail=f"{row['code']} {row['name']} costs {c:.2f} at its shelf price, the first way "
