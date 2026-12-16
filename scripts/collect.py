@@ -222,6 +222,10 @@ def http_get(opener, url, data=None, cap=MAX_DOWNLOAD, timeout=90):
             raise Blocked(host, f"ProxyError: {text}")
         if isinstance(why, socket.gaierror):
             raise FetchError(f"cannot resolve {host} ({text}); if your computer limits network access, allow {host}")
+        if "CERTIFICATE_VERIFY_FAILED" in text:
+            raise FetchError(f"cannot reach {host}: {text}; this Python's certificate list lacks the site's root "
+                             "certificate: update the system certificates or point SSL_CERT_FILE at a full list "
+                             "(never turn the check off)")
         raise FetchError(f"cannot reach {host}: {text}")
     except OSError as e:
         text = str(e)
